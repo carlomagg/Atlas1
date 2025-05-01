@@ -21,22 +21,12 @@ A Django REST API backend for the Atlas project.
    source venv/bin/activate
    ```
 
-3. Install dependencies based on your database choice:
-   
-   **For SQLite (default):**
+3. Install dependencies:
    ```
    pip install -r requirements.txt
    ```
    
-   **For MySQL:**
-   ```
-   pip install -r requirements-mysql.txt
-   ```
-   
-   **For PostgreSQL:**
-   ```
-   pip install -r requirements-postgresql.txt
-   ```
+   This will install all necessary packages, including database connectors for MySQL and PostgreSQL.
 
 4. Copy the `.env.example` file (if provided) or create a new `.env` file in the root directory with your environment variables.
 
@@ -64,11 +54,6 @@ DB_HOST=localhost
 DB_PORT=3306
 ```
 
-For MySQL, you'll need to install the MySQL client:
-```
-pip install mysqlclient
-```
-
 #### Using PostgreSQL
 ```
 DB_ENGINE=django.db.backends.postgresql
@@ -77,11 +62,6 @@ DB_USER=your_postgres_user
 DB_PASSWORD=your_postgres_password
 DB_HOST=localhost
 DB_PORT=5432
-```
-
-For PostgreSQL, you'll need to install the PostgreSQL client:
-```
-pip install psycopg2-binary
 ```
 
 ### 3. Cloudinary Configuration

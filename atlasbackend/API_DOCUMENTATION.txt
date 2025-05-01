@@ -1,0 +1,295 @@
+ATLAS BACKEND API DOCUMENTATION
+===========================
+
+Base URL: http://localhost:8000/api/auth/
+
+REGISTRATION FLOW
+----------------
+
+1. Initial Registration (Step 1: Email Submission)
+------------------------------------------------
+Endpoint: /register/initial/
+Method: POST
+Payload:
+{
+    "email": "test@example.com"
+}
+
+Response:
+{
+    "message": "OTP sent successfully"
+}
+
+
+2. Verify OTP (Step 2)
+----------------------
+Endpoint: /register/verify-otp/
+Method: POST
+Payload:
+{
+    "email": "test@example.com",
+    "otp": "1234"  // 4-digit OTP received in email
+}
+
+Response:
+{
+    "message": "Email verified successfully",
+    "email": "test@example.com"
+}
+
+
+3. Complete Registration (Step 3)
+--------------------------------
+Endpoint: /register/complete/
+Method: POST
+Payload:
+{
+    "email": "test@example.com",
+    "password": "StrongPass123!",
+    "confirm_password": "StrongPass123!",
+    "title": "MR",           // Options: "MR", "MRS", "MS", "DR"
+    "full_name": "John Doe",
+    "company_name": "Test Company",
+    "country": "US",         // Country code (ISO 3166-1 alpha-2)
+    "phone_number": "+12125552368",  // International format with country code
+    "business_type": "ASSOCIATION" // Options: "ASSOCIATION", "RETAILER", "MANUFACTURER", "DISTRIBUTOR"
+}
+
+Response:
+{
+    "message": "Registration completed successfully"
+}
+
+
+4. Resend OTP (If needed)
+-------------------------
+Endpoint: /register/resend-otp/
+Method: POST
+Payload:
+{
+    "email": "test@example.com"
+}
+
+Response:
+{
+    "message": "New OTP sent successfully"
+}
+
+
+LOGIN AND TOKEN MANAGEMENT
+-------------------------
+
+1. Login
+--------
+Endpoint: /login/
+Method: POST
+Payload:
+{
+    "email": "test@example.com",
+    "password": "StrongPass123!"
+}
+
+Response:
+{
+    "refresh": "your_refresh_token",
+    "access": "your_access_token",
+    "user": {
+        "email": "test@example.com",
+        "full_name": "John Doe",
+        "company_name": "Test Company",
+        "business_type": "ASSOCIATION"
+    }
+}
+
+
+2. Refresh Token
+---------------
+Endpoint: /token/refresh/
+Method: POST
+Payload:
+{
+    "refresh": "your_refresh_token"
+}
+
+Response:
+{
+    "access": "new_access_token"
+}
+
+
+PASSWORD RESET FLOW
+------------------
+
+1. Forgot Password (Request Password Reset)
+------------------------------------------
+Endpoint: /forgot-password/
+Method: POST
+Payload:
+{
+    "email": "test@example.com"
+}
+
+Response:
+{
+    "message": "If your email is registered, you will receive a password reset OTP"
+}
+
+
+2. Reset Password
+---------------
+Endpoint: /reset-password/
+Method: POST
+Payload:
+{
+    "email": "test@example.com",
+    "otp": "1234",  // 4-digit OTP received in email
+    "new_password": "NewStrongPass123!",
+    "confirm_password": "NewStrongPass123!"
+}
+
+Response:
+{
+    "message": "Password reset successful"
+}
+
+
+ADDITIONAL INFORMATION
+---------------------
+
+1. Phone Number Formats:
+   - Must start with '+' followed by country code
+   - Examples:
+     * US/Canada: "+12125552368"
+     * UK: "+442071234567"
+     * Nigeria: "+2348012345678"
+     * India: "+919876543210"
+
+2. Business Type Options:
+   - "ASSOCIATION"
+   - "RETAILER"
+   - "MANUFACTURER" (Manufacturer/Importer)
+   - "DISTRIBUTOR" (Distributor/Wholesaler)
+
+3. Title Options:
+   - "MR" (Mr)
+   - "MRS" (Mrs)
+   - "MS" (Ms)
+   - "DR" (Dr)
+
+4. Password Requirements:
+   - Minimum 8 characters
+   - Cannot be too common
+   - Cannot be entirely numeric
+   - Cannot be similar to personal information
+
+5. OTP Validity:
+   - OTP is a 4-digit code
+   - OTP expires after 10 minutes
+   - New OTP can be requested using the resend-otp endpoint
+
+6. Authentication:
+   - After login, use the access token in the Authorization header:
+     Authorization: Bearer your_access_token
+   - Access token expires in 60 minutes
+   - Refresh token expires in 24 hours
+
+USER MANAGEMENT (ADMIN ONLY)
+--------------------------
+
+1. List All Users
+---------------
+Endpoint: /api/auth/users/
+Method: GET
+Authentication: Required (Admin only)
+Query Parameters (optional):
+- business_type: Filter users by business type (e.g. "RETAILER")
+- is_active: Filter by active status ("true" or "false")
+
+Response:
+[
+    {
+        "id": 1,
+        "email": "user1@example.com",
+        "title": "MR",
+        "full_name": "John Doe",
+        "company_name": "Company A",
+        "country": "US",
+        "phone_number": "+12125552368",
+        "business_type": "RETAILER",
+        "is_email_verified": true,
+        "is_active": true,
+        "date_joined": "2023-05-01T10:00:00Z",
+        "last_login": "2023-05-10T15:30:00Z"
+    },
+    {
+        "id": 2,
+        "email": "user2@example.com",
+        ...
+    }
+]
+
+2. Get Single User
+---------------
+Endpoint: /api/auth/users/{user_id}/
+Method: GET
+Authentication: Required (Admin only)
+
+Response:
+{
+    "id": 1,
+    "email": "user1@example.com",
+    "title": "MR",
+    "full_name": "John Doe",
+    "company_name": "Company A",
+    "country": "US",
+    "phone_number": "+12125552368",
+    "business_type": "RETAILER",
+    "is_email_verified": true,
+    "is_active": true,
+    "date_joined": "2023-05-01T10:00:00Z",
+    "last_login": "2023-05-10T15:30:00Z"
+}
+
+3. Update User
+------------
+Endpoint: /api/auth/users/{user_id}/
+Method: PUT/PATCH
+Authentication: Required (Admin only)
+Payload (all fields optional):
+{
+    "title": "MRS",
+    "full_name": "Jane Doe",
+    "company_name": "Company B",
+    "country": "UK",
+    "phone_number": "+442071234567",
+    "business_type": "MANUFACTURER",
+    "is_email_verified": true,
+    "is_active": true
+}
+
+Response:
+{
+    "id": 1,
+    "email": "user1@example.com",
+    "title": "MRS",
+    "full_name": "Jane Doe",
+    "company_name": "Company B",
+    "country": "UK",
+    "phone_number": "+442071234567",
+    "business_type": "MANUFACTURER",
+    "is_email_verified": true,
+    "is_active": true,
+    "date_joined": "2023-05-01T10:00:00Z",
+    "last_login": "2023-05-10T15:30:00Z"
+}
+
+4. Delete User (Soft Delete)
+-------------------------
+Endpoint: /api/auth/users/{user_id}/
+Method: DELETE
+Authentication: Required (Admin only)
+
+Response:
+204 No Content
+
+Note: This performs a soft delete by setting is_active to false rather than actually removing the user from the database. 
