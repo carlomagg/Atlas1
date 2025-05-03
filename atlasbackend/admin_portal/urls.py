@@ -1,0 +1,55 @@
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from .views import (
+    PermissionViewSet, 
+    RoleViewSet, 
+    UserRoleViewSet,
+    AdminUserCreateView,
+    AdminUserListView,
+    UserToAdminView,
+    UserCreateByAdminView,
+    AdminDeleteUserView,
+    UserPermissionsView,
+    # New non-admin views
+    ReportListView,
+    GenerateReportView,
+    DashboardView,
+    LimitedUserManagementView,
+    # Agent dashboard views
+    AgentDashboardView,
+    AgentApplicationDashboardView
+)
+
+# DRF router for viewsets
+router = DefaultRouter()
+router.register(r'permissions', PermissionViewSet)
+router.register(r'roles', RoleViewSet)
+router.register(r'user-roles', UserRoleViewSet)
+
+urlpatterns = [
+    # Include the router-generated URLs
+    path('', include(router.urls)),
+    
+    # Admin user management endpoints
+    path('admins/', AdminUserListView.as_view(), name='admin-list'),
+    path('create-admin/', AdminUserCreateView.as_view(), name='create-admin'),
+    path('promote-to-admin/', UserToAdminView.as_view(), name='promote-to-admin'),
+    path('create-user/', UserCreateByAdminView.as_view(), name='create-user'),
+    path('delete-user/<int:pk>/', AdminDeleteUserView.as_view(), name='delete-user'),
+    
+    # User permissions endpoints
+    path('user-permissions/<str:pk>/', UserPermissionsView.as_view(), name='user-permissions-legacy'),
+    path('users/<int:user_id>/permissions/', UserPermissionsView.as_view(), name='user-permissions'),
+    path('my-permissions/', UserPermissionsView.as_view(), name='my-permissions'),
+    
+    # Non-admin role endpoints
+    path('reports/', ReportListView.as_view(), name='reports-list'),
+    path('reports/generate/', GenerateReportView.as_view(), name='generate-report'),
+    path('dashboard/', DashboardView.as_view(), name='dashboard'),
+    path('limited-user-management/', LimitedUserManagementView.as_view(), name='limited-user-management'),
+    
+    # Agent dashboard endpoints
+    path('agents/dashboard/', AgentDashboardView.as_view(), name='agent-dashboard'),
+    path('agents/dashboard/<int:user_id>/', AgentDashboardView.as_view(), name='agent-dashboard-detail'),
+    path('agents/applications/dashboard/', AgentApplicationDashboardView.as_view(), name='agent-applications-dashboard'),
+] 

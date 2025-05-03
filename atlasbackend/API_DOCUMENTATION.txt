@@ -97,12 +97,31 @@ Response:
         "email": "test@example.com",
         "full_name": "John Doe",
         "company_name": "Test Company",
-        "business_type": "ASSOCIATION"
+        "business_type": "ASSOCIATION",
+        "is_agent": true,
+        "is_agent_active": true,
+        "agent_approved_at": "2023-06-22T11:45:23Z"
     }
 }
 
 
-2. Refresh Token
+2. Logout
+--------
+Endpoint: /logout/
+Method: POST
+Authentication: Required (Bearer Token)
+Payload:
+{
+    "refresh": "your_refresh_token"
+}
+
+Response:
+{
+    "message": "Logout successful"
+}
+
+
+3. Refresh Token
 ---------------
 Endpoint: /token/refresh/
 Method: POST
@@ -150,6 +169,24 @@ Payload:
 Response:
 {
     "message": "Password reset successful"
+}
+
+
+3. Change Password (For Authenticated Users)
+------------------------------------------
+Endpoint: /change-password/
+Method: POST
+Authentication: Required (Bearer Token)
+Payload:
+{
+    "old_password": "CurrentPassword123!",
+    "new_password": "NewStrongPass123!",
+    "confirm_password": "NewStrongPass123!"
+}
+
+Response:
+{
+    "message": "Password changed successfully"
 }
 
 
@@ -219,7 +256,10 @@ Response:
         "is_email_verified": true,
         "is_active": true,
         "date_joined": "2023-05-01T10:00:00Z",
-        "last_login": "2023-05-10T15:30:00Z"
+        "last_login": "2023-05-10T15:30:00Z",
+        "is_agent": true,
+        "is_agent_active": true,
+        "agent_approved_at": "2023-06-22T11:45:23Z"
     },
     {
         "id": 2,
@@ -247,7 +287,10 @@ Response:
     "is_email_verified": true,
     "is_active": true,
     "date_joined": "2023-05-01T10:00:00Z",
-    "last_login": "2023-05-10T15:30:00Z"
+    "last_login": "2023-05-10T15:30:00Z",
+    "is_agent": true,
+    "is_agent_active": true,
+    "agent_approved_at": "2023-06-22T11:45:23Z"
 }
 
 3. Update User
@@ -280,7 +323,10 @@ Response:
     "is_email_verified": true,
     "is_active": true,
     "date_joined": "2023-05-01T10:00:00Z",
-    "last_login": "2023-05-10T15:30:00Z"
+    "last_login": "2023-05-10T15:30:00Z",
+    "is_agent": true,
+    "is_agent_active": true,
+    "agent_approved_at": "2023-06-22T11:45:23Z"
 }
 
 4. Delete User (Soft Delete)
@@ -292,4 +338,464 @@ Authentication: Required (Admin only)
 Response:
 204 No Content
 
-Note: This performs a soft delete by setting is_active to false rather than actually removing the user from the database. 
+Note: This performs a soft delete by setting is_active to false rather than actually removing the user from the database.
+
+=== Agent APIs ===
+
+1. Submit Agent Application
+   - Endpoint: /api/auth/agents/apply/
+   - Method: POST
+   - Authentication: Required
+   - Description: Allow logged-in users to submit an application to become an agent
+   - Request Body:
+     ```
+     {
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",  // Options: DRIVERS_LICENSE, NIN, VOTERS_CARD, INTERNATIONAL_PASSPORT
+       "id_number": "DL12345678",
+       "id_document": <file>  // Optional, file upload
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",
+       "id_number": "DL12345678",
+       "id_document": "agent_documents/document.pdf",
+       "status": "PENDING",
+       "submitted_at": "2023-06-20T10:30:45Z",
+       "updated_at": "2023-06-20T10:30:45Z"
+     }
+     ```
+
+2. List Agent Applications
+   - Endpoint: /api/auth/agents/applications/
+   - Method: GET
+   - Authentication: Required
+   - Description: 
+     - For regular users: List their own agent applications
+     - For agents: List applications they created
+     - For admins: List all agent applications
+   - Query Parameters: 
+     - search: Search applications by name, email, or status
+     - ordering: Order results by submitted_at, updated_at, processed_at, status
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "user_email": "user@example.com",
+         "user_full_name": "Jane Smith",
+         "first_name": "John",
+         "last_name": "Doe",
+         "phone_number": "+2348012345678",
+         "email": "john@example.com",
+         "status": "PENDING",
+         "submitted_at": "2023-06-20T10:30:45Z",
+         "updated_at": "2023-06-20T10:30:45Z",
+         "processed_at": null,
+         "created_by_email": "admin@example.com",
+         "processed_by_email": null
+       }
+     ]
+     ```
+
+3. Get Agent Application Details
+   - Endpoint: /api/auth/agents/applications/{id}/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get the details of a specific agent application
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",
+       "id_number": "DL12345678",
+       "id_document": "agent_documents/document.pdf",
+       "status": "PENDING",
+       "submitted_at": "2023-06-20T10:30:45Z",
+       "updated_at": "2023-06-20T10:30:45Z",
+       "rejection_reason": null
+     }
+     ```
+
+4. Respond to Agent Application (Admin Only)
+   - Endpoint: /api/auth/agents/applications/{id}/respond/
+   - Method: PUT
+   - Authentication: Required (Admin only)
+   - Description: Approve or reject an agent application
+   - Request Body:
+     ```
+     {
+       "status": "APPROVED"  // Options: APPROVED, REJECTED
+       "rejection_reason": "Some reason"  // Required if status is REJECTED
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "status": "APPROVED",
+       "rejection_reason": null
+     }
+     ```
+
+5. List All Agents
+   - Endpoint: /api/auth/agents/list/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get a list of all active agents with detailed information
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "email": "agent@example.com",
+         "atlas_id": "ATL123456",
+         "title": "MR",
+         "full_name": "John Agent",
+         "company_name": "Agent Company",
+         "country": "NG",
+         "phone_number": "+2348012345678",
+         "business_type": "RETAILER",
+         "is_email_verified": true,
+         "is_active": true,
+         "date_joined": "2023-05-15T09:23:17Z",
+         "last_login": "2023-06-20T14:50:32Z",
+         "is_agent": true,
+         "is_agent_active": true,
+         "agent_approved_at": "2023-06-22T11:45:23Z",
+         "agent_application_details": {
+           "id": 5,
+           "first_name": "John",
+           "last_name": "Agent",
+           "phone_number": "+2348012345678",
+           "email": "john@example.com",
+           "address": "123 Main Street, Lagos, Nigeria",
+           "bank_name": "First Bank",
+           "account_number": "1234567890",
+           "id_type": "DRIVERS_LICENSE",
+           "id_number": "DL12345678",
+           "id_document": "/media/agent_documents/document.pdf",
+           "submitted_at": "2023-06-20T10:30:45Z",
+           "processed_at": "2023-06-21T15:20:30Z",
+           "processed_by": "admin@example.com",
+           "created_by": "admin@example.com"
+         }
+       }
+     ]
+     ```
+
+6. Get Single Agent Details
+   - Endpoint: /api/auth/agents/{id}/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get detailed information about a specific agent
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "email": "agent@example.com",
+       "atlas_id": "ATL123456",
+       "title": "MR",
+       "full_name": "John Agent",
+       "company_name": "Agent Company",
+       "country": "NG",
+       "phone_number": "+2348012345678",
+       "business_type": "RETAILER",
+       "is_email_verified": true,
+       "is_active": true,
+       "date_joined": "2023-05-15T09:23:17Z",
+       "last_login": "2023-06-20T14:50:32Z",
+       "is_agent": true,
+       "is_agent_active": true,
+       "agent_approved_at": "2023-06-22T11:45:23Z",
+       "agent_application_details": {
+         "id": 5,
+         "first_name": "John",
+         "last_name": "Agent",
+         "phone_number": "+2348012345678",
+         "email": "john@example.com",
+         "address": "123 Main Street, Lagos, Nigeria",
+         "bank_name": "First Bank",
+         "account_number": "1234567890",
+         "id_type": "DRIVERS_LICENSE",
+         "id_number": "DL12345678",
+         "id_document": "/media/agent_documents/document.pdf",
+         "submitted_at": "2023-06-20T10:30:45Z",
+         "processed_at": "2023-06-21T15:20:30Z",
+         "processed_by": "admin@example.com",
+         "created_by": "admin@example.com"
+       }
+     }
+     ```
+
+7. Submit Agent Application on Behalf of User (Admin/Agent Only)
+   - Endpoint: /api/auth/agents/admin-apply/
+   - Method: POST
+   - Authentication: Required (Admin or Active Agent)
+   - Description: Allow admins or active agents to submit an application on behalf of another user
+   - Request Body:
+     ```
+     {
+       "user_id": 123,  // ID of the user for whom the application is being created
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",
+       "id_number": "DL12345678",
+       "id_document": <file>  // Optional, file upload
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "user_email": "user@example.com",
+       "user_full_name": "Jane Smith",
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",
+       "id_number": "DL12345678",
+       "id_document": "agent_documents/document.pdf",
+       "status": "PENDING",
+       "submitted_at": "2023-06-20T10:30:45Z",
+       "updated_at": "2023-06-20T10:30:45Z"
+     }
+     ```
+   - Notes: 
+     - If created by an admin, the application is automatically approved
+     - If created by an agent, the application requires admin approval 
+
+8. List Users with Pending Agent Applications
+   - Endpoint: /api/auth/admin/pending-agent-users/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Retrieve a list of users who have submitted agent applications with a status of 'PENDING'
+   - Query Parameters: 
+     - search: Search users by email, full name, company name, or atlas_id
+     - ordering: Order results by email, date_joined, or full_name
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "email": "user@example.com",
+         "atlas_id": "ATL123456",
+         "title": "MR",
+         "full_name": "John Doe",
+         "company_name": "Company A",
+         "country": "US",
+         "phone_number": "+12125552368",
+         "business_type": "RETAILER",
+         "is_email_verified": true,
+         "is_active": true,
+         "date_joined": "2023-05-01T10:00:00Z",
+         "last_login": "2023-05-10T15:30:00Z",
+         "is_agent": false,
+         "is_agent_active": false,
+         "agent_approved_at": null
+       },
+       // More users with pending applications...
+     ]
+     ```
+   - Notes:
+     - This endpoint returns a list of users who have pending agent applications
+     - It's useful for admins to quickly see which users are waiting for agent approval
+     - The returned user objects include the standard user information but not the agent application details
+
+=== Pre-Registration Management ===
+
+1. Cleanup Pre-Registrations (Admin Only)
+   - Endpoint: /api/auth/pre-registrations/cleanup/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Delete all temporary pre-registration records from the database
+   - Response (200 OK):
+     ```
+     {
+       "message": "Successfully deleted X pre-registration records"
+     }
+     ```
+   - Notes:
+     - This is a utility endpoint for maintenance purposes
+     - It permanently removes all pre-registration records from the database
+     - This can be used to clean up stale or abandoned registration attempts
+     - It should be used carefully as it will delete all pre-registration records regardless of status
+
+=== Admin Portal Agent Dashboard APIs ===
+
+1. Agent Dashboard Overview
+   - Endpoint: /api/admin/agents/dashboard/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a summary of all agents and their detailed information
+   - Response (200 OK):
+     ```
+     {
+       "total_agents": 25,
+       "new_agents_this_month": 5,
+       "agents": [
+         {
+           "id": 1,
+           "email": "agent@example.com",
+           "atlas_id": "ATL123456",
+           "title": "MR",
+           "full_name": "John Agent",
+           "company_name": "Agent Company",
+           "country": "NG",
+           "phone_number": "+2348012345678",
+           "business_type": "RETAILER",
+           "is_email_verified": true,
+           "is_active": true,
+           "date_joined": "2023-05-15T09:23:17Z",
+           "last_login": "2023-06-20T14:50:32Z",
+           "is_agent": true,
+           "is_agent_active": true,
+           "agent_approved_at": "2023-06-22T11:45:23Z",
+           "agent_application_details": {
+             "id": 5,
+             "first_name": "John",
+             "last_name": "Agent",
+             "phone_number": "+2348012345678",
+             "email": "john@example.com",
+             "address": "123 Main Street, Lagos, Nigeria",
+             "bank_name": "First Bank",
+             "account_number": "1234567890",
+             "id_type": "DRIVERS_LICENSE",
+             "id_number": "DL12345678",
+             "id_document": "/media/agent_documents/document.pdf",
+             "submitted_at": "2023-06-20T10:30:45Z",
+             "processed_at": "2023-06-21T15:20:30Z",
+             "processed_by": "admin@example.com",
+             "created_by": "admin@example.com"
+           }
+         },
+         // ... more agents ...
+       ]
+     }
+     ```
+
+2. Agent Dashboard Detail
+   - Endpoint: /api/admin/agents/dashboard/{user_id}/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get detailed information about a specific agent including application history
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "email": "agent@example.com",
+       "atlas_id": "ATL123456",
+       "title": "MR",
+       "full_name": "John Agent",
+       "company_name": "Agent Company",
+       "country": "NG",
+       "phone_number": "+2348012345678",
+       "business_type": "RETAILER",
+       "is_email_verified": true,
+       "is_active": true,
+       "date_joined": "2023-05-15T09:23:17Z",
+       "last_login": "2023-06-20T14:50:32Z",
+       "is_agent": true,
+       "is_agent_active": true,
+       "agent_approved_at": "2023-06-22T11:45:23Z",
+       "agent_application_details": {
+         "id": 5,
+         "first_name": "John",
+         "last_name": "Agent",
+         "phone_number": "+2348012345678",
+         "email": "john@example.com",
+         "address": "123 Main Street, Lagos, Nigeria",
+         "bank_name": "First Bank",
+         "account_number": "1234567890",
+         "id_type": "DRIVERS_LICENSE",
+         "id_number": "DL12345678",
+         "id_document": "/media/agent_documents/document.pdf",
+         "submitted_at": "2023-06-20T10:30:45Z",
+         "processed_at": "2023-06-21T15:20:30Z",
+         "processed_by": "admin@example.com",
+         "created_by": "admin@example.com"
+       },
+       "application_history": [
+         {
+           "id": 5,
+           "status": "APPROVED",
+           "submitted_at": "2023-06-20T10:30:45Z",
+           "processed_at": "2023-06-21T15:20:30Z",
+           "processed_by": "admin@example.com",
+           "rejection_reason": null
+         },
+         {
+           "id": 3,
+           "status": "REJECTED",
+           "submitted_at": "2023-06-01T08:15:22Z",
+           "processed_at": "2023-06-02T11:45:10Z",
+           "processed_by": "admin@example.com",
+           "rejection_reason": "Incomplete information provided"
+         }
+       ]
+     }
+     ```
+
+3. Agent Applications Dashboard
+   - Endpoint: /api/admin/agents/applications/dashboard/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a summary of agent applications and recent submissions
+   - Response (200 OK):
+     ```
+     {
+       "total_applications": 45,
+       "pending_applications": 12,
+       "approved_applications": 25,
+       "rejected_applications": 8,
+       "recent_applications": [
+         {
+           "id": 10,
+           "user_email": "user1@example.com",
+           "user_full_name": "User One",
+           "first_name": "User",
+           "last_name": "One",
+           "phone_number": "+2348012345678",
+           "email": "user1@example.com",
+           "status": "PENDING",
+           "submitted_at": "2023-07-15T14:30:22Z",
+           "updated_at": "2023-07-15T14:30:22Z",
+           "processed_at": null,
+           "created_by_email": "agent@example.com",
+           "processed_by_email": null
+         },
+         // ... more applications ...
+       ]
+     }
+     ``` 

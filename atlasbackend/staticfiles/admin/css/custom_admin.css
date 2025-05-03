@@ -1,0 +1,125 @@
+/* Atlas Admin Theme - Blue Color Scheme */
+
+:root {
+  --primary-color: #2b5797;    /* Primary Atlas blue */
+  --primary-dark: #1e3c6e;     /* Darker blue for hover states */
+  --primary-light: #4c77b3;    /* Lighter blue for backgrounds */
+  --accent-color: #0078d7;     /* Accent blue */
+  --text-on-primary: #ffffff;  /* White text on blue backgrounds */
+  --link-color: #0078d7;       /* Blue for links */
+  --success-color: #28a745;    /* Keep standard green for success */
+  --warning-color: #ffc107;    /* Keep standard yellow for warnings */
+  --error-color: #dc3545;      /* Keep standard red for errors */
+}
+
+/* Header styling */
+#header {
+  background: var(--primary-color);
+  color: var(--text-on-primary);
+}
+
+#header a:link, #header a:visited {
+  color: var(--text-on-primary);
+}
+
+#header a:hover {
+  color: var(--text-on-primary);
+  text-decoration: underline;
+}
+
+/* Module headers (h2) */
+h2 {
+  color: var(--primary-color);
+}
+
+/* Links */
+a:link, a:visited {
+  color: var(--link-color);
+}
+
+a:hover {
+  color: var(--primary-dark);
+}
+
+/* Buttons */
+.button, input[type=submit], input[type=button], .submit-row input, a.button {
+  background: var(--primary-color);
+  color: var(--text-on-primary);
+}
+
+.button:hover, input[type=submit]:hover, input[type=button]:hover, .submit-row input:hover {
+  background: var(--primary-dark);
+}
+
+.button.default, input[type=submit].default, .submit-row input.default {
+  background: var(--accent-color);
+}
+
+.button.default:hover, input[type=submit].default:hover, .submit-row input.default:hover {
+  background: var(--primary-dark);
+}
+
+/* Breadcrumbs */
+div.breadcrumbs {
+  background: var(--primary-dark);
+  color: var(--text-on-primary);
+}
+
+div.breadcrumbs a {
+  color: var(--text-on-primary);
+}
+
+div.breadcrumbs a:hover {
+  color: var(--text-on-primary);
+  text-decoration: underline;
+}
+
+/* Module h2 headers */
+.module h2, .module caption, .inline-group h2 {
+  background: var(--primary-color);
+  color: var(--text-on-primary);
+}
+
+/* Selected row */
+.row1.selected, .row2.selected {
+  background: #e5f1fb;
+}
+
+/* Date & time and calendar */
+.calendar td.selected a, .calendar td a:hover {
+  background: var(--primary-color);
+  color: var(--text-on-primary);
+}
+
+.calendar td.nonday {
+  background: #f8f8f8;
+}
+
+/* Dashboard */
+.dashboard .module table th {
+  background: var(--primary-light);
+  color: var(--text-on-primary);
+}
+
+/* Tabs */
+.object-tools a:link, .object-tools a:visited {
+  background: var(--primary-color);
+  color: var(--text-on-primary);
+}
+
+.object-tools a:hover, .object-tools li:hover a {
+  background: var(--primary-dark);
+}
+
+/* Message banners */
+.messagelist li.success {
+  background: var(--success-color);
+}
+
+.messagelist li.warning {
+  background: var(--warning-color);
+}
+
+.messagelist li.error {
+  background: var(--error-color);
+} 

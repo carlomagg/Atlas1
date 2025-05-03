@@ -17,7 +17,13 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path, include
 
+# Customize the admin site - only changing the title
+admin.site.site_header = "Atlas Admin"
+admin.site.site_title = "Atlas Admin"
+admin.site.index_title = "Welcome to Atlas Admin"
+
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/auth/', include('accounts.urls')),
+    path('api/admin/', include('admin_portal.urls')),
 ]

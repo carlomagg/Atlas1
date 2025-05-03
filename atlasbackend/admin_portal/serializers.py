@@ -1,0 +1,305 @@
+from rest_framework import serializers
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from .models import Permission, Role, UserRole
+from accounts.serializers import UserSerializer
+from django.db import transaction
+from accounts.models import PreRegistration
+from django.utils import timezone
+from accounts.utils import generate_unique_atlas_id
+import random
+import string
+
+User = get_user_model()
+
+def generate_otp():
+    return ''.join(random.choices(string.digits, k=4))
+
+class PermissionSerializer(serializers.ModelSerializer):
+    """Serializer for the Permission model."""
+    
+    class Meta:
+        model = Permission
+        fields = ['id', 'name', 'codename', 'description', 'category']
+        read_only_fields = ['created_at', 'updated_at']
+
+    def validate_codename(self, value):
+        """
+        Validate that codename follows a consistent pattern.
+        Format should be: app_name.action_resource (e.g., admin_portal.create_user)
+        """
+        if not '.' in value:
+            raise serializers.ValidationError("Codename must follow format: 'app_name.action_resource'")
+        return value
+
+
+class PermissionListSerializer(serializers.ModelSerializer):
+    """Simplified serializer for listing permissions."""
+    
+    class Meta:
+        model = Permission
+        fields = ['id', 'name', 'codename', 'category']
+
+
+class RoleSerializer(serializers.ModelSerializer):
+    """Serializer for the Role model."""
+    permissions = PermissionSerializer(many=True, read_only=True)
+    permission_ids = serializers.PrimaryKeyRelatedField(
+        source='permissions',
+        queryset=Permission.objects.all(),
+        many=True,
+        write_only=True,
+        required=False
+    )
+    
+    class Meta:
+        model = Role
+        fields = ['id', 'name', 'description', 'is_system_role', 'permissions', 'permission_ids']
+        read_only_fields = ['created_at', 'updated_at']
+    
+    def validate_name(self, value):
+        """Prevent modification of system role names."""
+        if self.instance and self.instance.is_system_role and self.instance.name != value:
+            raise serializers.ValidationError("Cannot change the name of a system role.")
+        return value
+        
+    def create(self, validated_data):
+        permissions = validated_data.pop('permissions', [])
+        role = Role.objects.create(**validated_data)
+        if permissions:
+            role.permissions.set(permissions)
+        return role
+        
+    def update(self, instance, validated_data):
+        permissions = validated_data.pop('permissions', None)
+        # Update standard fields
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+        
+        # Update permissions if provided
+        if permissions is not None:
+            instance.permissions.set(permissions)
+        
+        return instance
+
+
+class RoleListSerializer(serializers.ModelSerializer):
+    """Simplified serializer for listing roles."""
+    permission_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = Role
+        fields = ['id', 'name', 'description', 'permission_count', 'is_system_role']
+    
+    def get_permission_count(self, obj):
+        return obj.permissions.count()
+
+
+class UserRoleSerializer(serializers.ModelSerializer):
+    """Serializer for assigning roles to users."""
+    user_email = serializers.EmailField(write_only=True)
+    role_id = serializers.PrimaryKeyRelatedField(
+        queryset=Role.objects.all(),
+        write_only=True
+    )
+    user = UserSerializer(read_only=True)
+    role = RoleListSerializer(read_only=True)
+    assigned_by = UserSerializer(read_only=True)
+    
+    class Meta:
+        model = UserRole
+        fields = ['id', 'user', 'user_email', 'role', 'role_id', 'assigned_by', 
+                 'effective_from', 'effective_until', 'is_active', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'user', 'role', 'assigned_by', 'created_at', 'updated_at']
+    
+    def validate_user_email(self, value):
+        try:
+            User.objects.get(email=value)
+            return value
+        except User.DoesNotExist:
+            raise serializers.ValidationError(f"No user found with email: {value}")
+    
+    def create(self, validated_data):
+        user_email = validated_data.pop('user_email')
+        role = validated_data.pop('role_id')
+        user = User.objects.get(email=user_email)
+        
+        # Get the user who is assigning the role
+        assigned_by = self.context['request'].user
+        
+        # Check if this role-user combination already exists
+        if UserRole.objects.filter(user=user, role=role).exists():
+            raise serializers.ValidationError(f"User already has this role assigned.")
+        
+        user_role = UserRole.objects.create(
+            user=user,
+            role=role,
+            assigned_by=assigned_by,
+            **validated_data
+        )
+        
+        return user_role
+
+
+class AdminUserCreateSerializer(serializers.ModelSerializer):
+    """Serializer for creating admin users."""
+    password = serializers.CharField(write_only=True, required=True)
+    confirm_password = serializers.CharField(write_only=True, required=True)
+    role_ids = serializers.PrimaryKeyRelatedField(
+        queryset=Role.objects.all(),
+        many=True,
+        write_only=True,
+        required=False
+    )
+    
+    class Meta:
+        model = User
+        fields = ['email', 'username', 'password', 'confirm_password', 'full_name', 
+                 'title', 'company_name', 'country', 'phone_number', 'business_type', 'role_ids']
+    
+    def validate(self, attrs):
+        if attrs['password'] != attrs['confirm_password']:
+            raise serializers.ValidationError({"password": "Password fields didn't match."})
+        return attrs
+    
+    @transaction.atomic
+    def create(self, validated_data):
+        validated_data.pop('confirm_password')
+        roles = validated_data.pop('role_ids', [])
+        
+        # Set is_admin flag
+        validated_data['is_admin'] = True
+        
+        # Generate a unique Atlas ID
+        atlas_id = generate_unique_atlas_id(User)
+        
+        # Create the user
+        user = User.objects.create_user(
+            atlas_id=atlas_id,
+            **validated_data
+        )
+        
+        # Assign roles to the user
+        assigned_by = self.context['request'].user
+        for role in roles:
+            UserRole.objects.create(
+                user=user,
+                role=role,
+                assigned_by=assigned_by,
+                is_active=True
+            )
+        
+        return user
+
+
+class UserCreatedByAdminSerializer(serializers.ModelSerializer):
+    """Serializer for users created by admin."""
+    role_ids = serializers.PrimaryKeyRelatedField(
+        queryset=Role.objects.all(),
+        many=True,
+        write_only=True,
+        required=False
+    )
+    
+    class Meta:
+        model = User
+        fields = ['email', 'username', 'full_name', 'title', 'company_name', 
+                 'country', 'phone_number', 'business_type', 'role_ids']
+    
+    @transaction.atomic
+    def create(self, validated_data):
+        roles = validated_data.pop('role_ids', [])
+        email = validated_data.get('email')
+        
+        # Generate temporary password
+        temp_password = ''.join(random.choices(string.ascii_letters + string.digits, k=12))
+        
+        # Generate a unique Atlas ID
+        atlas_id = generate_unique_atlas_id(User)
+        
+        # Create user with temporary password
+        user = User.objects.create_user(
+            **validated_data,
+            password=temp_password,
+            is_email_verified=False,  # User will need to verify email
+            atlas_id=atlas_id
+        )
+        
+        # Create pre-registration record for email verification
+        otp = generate_otp()
+        PreRegistration.objects.create(
+            email=email,
+            otp=otp,
+            otp_created_at=timezone.now(),
+            is_verified=False
+        )
+        
+        # Assign any roles if specified
+        assigned_by = self.context['request'].user
+        for role in roles:
+            UserRole.objects.create(
+                user=user,
+                role=role,
+                assigned_by=assigned_by,
+                is_active=True
+            )
+        
+        # Return both user and temporary info for email sending
+        user.temp_password = temp_password
+        user.otp = otp
+        
+        return user
+
+
+class UserToAdminSerializer(serializers.Serializer):
+    """Serializer for converting regular users to admin users."""
+    user_email = serializers.EmailField()
+    role_ids = serializers.PrimaryKeyRelatedField(
+        queryset=Role.objects.all(),
+        many=True,
+        required=True
+    )
+    
+    def validate_user_email(self, value):
+        try:
+            user = User.objects.get(email=value)
+            if user.is_admin:
+                raise serializers.ValidationError("User is already an admin")
+            return value
+        except User.DoesNotExist:
+            raise serializers.ValidationError(f"No user found with email: {value}")
+    
+    @transaction.atomic
+    def save(self):
+        user_email = self.validated_data['user_email']
+        roles = self.validated_data['role_ids']
+        assigned_by = self.context['request'].user
+        
+        # Get the user and update is_admin flag
+        user = User.objects.get(email=user_email)
+        user.is_admin = True
+        user.save()
+        
+        # Assign roles to the user
+        for role in roles:
+            UserRole.objects.create(
+                user=user,
+                role=role,
+                assigned_by=assigned_by,
+                is_active=True
+            )
+        
+        return user
+
+
+class UserPermissionsSerializer(serializers.Serializer):
+    user_id = serializers.IntegerField()
+    permissions = serializers.ListField(
+        child=serializers.CharField(),
+        read_only=True
+    )
+    roles = serializers.ListField(
+        child=serializers.CharField(),
+        read_only=True
+    ) 

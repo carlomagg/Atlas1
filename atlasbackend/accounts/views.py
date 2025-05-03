@@ -1,5 +1,5 @@
 from django.shortcuts import render
-from rest_framework import status, generics
+from rest_framework import status, generics, filters
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
@@ -11,6 +11,7 @@ from django.utils import timezone
 from datetime import timedelta
 import random
 import string
+from .permissions import IsUserOrReadOnly
 from .serializers import (
     InitialRegistrationSerializer,
     CompleteRegistrationSerializer,
@@ -19,10 +20,20 @@ from .serializers import (
     ResendOTPSerializer,
     ForgotPasswordSerializer,
     ResetPasswordSerializer,
-    UserSerializer
+    UserSerializer,
+    ChangePasswordSerializer,
+    PreRegistrationSerializer,
+    AgentApplicationSerializer,
+    AdminAgentApplicationSerializer,
+    AgentApplicationResponseSerializer,
+    AgentApplicationListSerializer,
+    AdminUserSerializer,
+    DetailedAgentSerializer
 )
-from .models import PreRegistration
+from .models import PreRegistration, AgentApplication
 from django.db import models
+from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
+from rest_framework_simplejwt.exceptions import TokenError
 
 User = get_user_model()
 
@@ -205,17 +216,13 @@ class LoginView(APIView):
                 
                 refresh = RefreshToken.for_user(user)
                 
+                # Use UserSerializer to get all user data including agent status
+                user_data = UserSerializer(user).data
+                
                 return Response({
                     'refresh': str(refresh),
                     'access': str(refresh.access_token),
-                    'user': {
-                        'id': user.id,
-                        'email': user.email,
-                        'atlas_id': user.atlas_id,
-                        'full_name': user.full_name,
-                        'company_name': user.company_name,
-                        'business_type': user.business_type
-                    }
+                    'user': user_data
                 }, status=status.HTTP_200_OK)
                 
             except User.DoesNotExist:
@@ -319,6 +326,27 @@ class ResetPasswordView(APIView):
         
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+class ChangePasswordView(APIView):
+    """
+    API endpoint for changing password for authenticated users.
+    Requires old password, new password, and confirm password.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data, context={'request': request})
+        if serializer.is_valid():
+            # Validated old password is correct and new passwords match
+            user = request.user
+            user.set_password(serializer.validated_data['new_password'])
+            user.save()
+            
+            return Response({
+                'message': 'Password changed successfully'
+            }, status=status.HTTP_200_OK)
+        
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
 class UserListCreateView(generics.ListAPIView):
     """
     API endpoint for listing all users.
@@ -360,35 +388,35 @@ class UserListCreateView(generics.ListAPIView):
         
         return queryset
 
-class UserDetailView(generics.RetrieveUpdateDestroyAPIView):
+class UserDetailView(generics.RetrieveUpdateAPIView):
     """
-    API endpoint for retrieving, updating and deleting a specific user.
-    Only accessible by admin users.
-    """
-    queryset = User.objects.all()
-    serializer_class = UserSerializer
-    permission_classes = [IsAdminUser]
+    API endpoint for retrieving and updating a user's profile.
     
-    def perform_destroy(self, instance):
+    Users can only view and edit their own profile.
+    """
+    serializer_class = UserSerializer
+    permission_classes = [IsAuthenticated, IsUserOrReadOnly]
+    
+    def get_object(self):
         """
-        Hard delete a user (completely remove from database)
-        This allows email addresses to be reused for new registrations
-        Also cleans up any existing PreRegistration records for this email
-        """
-        # First, remove any PreRegistration records with the same email
-        PreRegistration.objects.filter(email=instance.email).delete()
+        Get the user object based on the user making the request.
         
-        # Then delete the user
-        instance.delete()  # Actually delete from database
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        For non-admin users, they can only access their own profile.
+        """
+        user = self.request.user
+        
+        # Check permissions
+        self.check_object_permissions(self.request, user)
+        
+        return user
 
 class UserByAtlasIDView(generics.RetrieveAPIView):
     """
     API endpoint for retrieving a user by their Atlas ID.
     Only accessible by admin users.
     """
-    serializer_class = UserSerializer
-    permission_classes = [IsAdminUser]
+    serializer_class = AdminUserSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
     lookup_field = 'atlas_id'
     lookup_url_kwarg = 'atlas_id'
     
@@ -410,3 +438,438 @@ class CleanupPreRegistrationsView(APIView):
         return Response({
             'message': f'Successfully deleted {count} pre-registration records'
         }, status=status.HTTP_200_OK)
+
+class LogoutView(APIView):
+    """
+    API endpoint for logging out users.
+    Blacklists the refresh token to prevent its future use.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def post(self, request):
+        try:
+            refresh_token = request.data.get('refresh')
+            if not refresh_token:
+                return Response({"message": "Refresh token is required"}, status=status.HTTP_400_BAD_REQUEST)
+                
+            token = RefreshToken(refresh_token)
+            # Add this token to blacklist
+            token.blacklist()
+            
+            return Response({"message": "Logout successful"}, status=status.HTTP_200_OK)
+        except TokenError:
+            return Response({"message": "Invalid token"}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"message": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+# User management API views that mirror admin functionality
+class UserListView(generics.ListAPIView):
+    """
+    API endpoint that allows all users to be viewed.
+    """
+    queryset = User.objects.all().order_by('-date_joined')
+    serializer_class = AdminUserSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['email', 'full_name', 'company_name', 'atlas_id']
+    ordering_fields = ['email', 'date_joined', 'full_name', 'company_name']
+
+class UserUpdateView(generics.UpdateAPIView):
+    """
+    API endpoint that allows users to be updated.
+    """
+    queryset = User.objects.all()
+    serializer_class = AdminUserSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        
+        return Response({
+            "message": f"User {instance.email} updated successfully",
+            "user": serializer.data
+        })
+
+class UserDeleteView(generics.DestroyAPIView):
+    """
+    API endpoint that allows users to be deleted.
+    """
+    queryset = User.objects.all()
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        
+        # Prevent deleting superusers
+        if instance.is_superuser:
+            return Response(
+                {"error": "Cannot delete superuser accounts"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+            
+        self.perform_destroy(instance)
+        return Response(
+            {"message": f"User {instance.email} deleted successfully"},
+            status=status.HTTP_200_OK
+        )
+
+# PreRegistration management API views that mirror admin functionality
+class PreRegistrationListView(generics.ListAPIView):
+    """
+    API endpoint that allows all pre-registrations to be viewed.
+    """
+    queryset = PreRegistration.objects.all().order_by('-otp_created_at')
+    serializer_class = PreRegistrationSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['email']
+    ordering_fields = ['email', 'otp_created_at', 'is_verified']
+
+class PreRegistrationDetailView(generics.RetrieveAPIView):
+    """
+    API endpoint that allows a pre-registration to be viewed.
+    """
+    queryset = PreRegistration.objects.all()
+    serializer_class = PreRegistrationSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+
+class PreRegistrationUpdateView(generics.UpdateAPIView):
+    """
+    API endpoint that allows pre-registrations to be updated.
+    """
+    queryset = PreRegistration.objects.all()
+    serializer_class = PreRegistrationSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        
+        return Response({
+            "message": f"Pre-registration {instance.email} updated successfully",
+            "pre_registration": serializer.data
+        })
+
+class PreRegistrationDeleteView(generics.DestroyAPIView):
+    """
+    API endpoint that allows pre-registrations to be deleted.
+    """
+    queryset = PreRegistration.objects.all()
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        self.perform_destroy(instance)
+        return Response(
+            {"message": f"Pre-registration {instance.email} deleted successfully"},
+            status=status.HTTP_200_OK
+        )
+
+# Agent Application Management Views
+
+class AgentApplicationSubmitView(generics.CreateAPIView):
+    """
+    API endpoint for users to submit an agent application.
+    
+    Only authenticated users can apply to become agents.
+    """
+    serializer_class = AgentApplicationSerializer
+    permission_classes = [IsAuthenticated]
+    
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        return context
+        
+    def perform_create(self, serializer):
+        # Save the application
+        application = serializer.save()
+        
+        # Send notification email to admins about the new application
+        self.send_admin_notification(application)
+        
+    def send_admin_notification(self, application):
+        from django.conf import settings
+        from django.core.mail import mail_admins
+        
+        # Get admin email addresses from settings or use default
+        admin_emails = getattr(settings, 'ADMIN_EMAILS', [])
+        
+        # Prepare email content
+        subject = f"New Agent Application: {application.first_name} {application.last_name}"
+        message = f"""
+        A new agent application has been submitted and requires your review:
+        
+        Applicant: {application.first_name} {application.last_name}
+        Email: {application.email}
+        Submitted by: {application.created_by.email if application.created_by else 'Unknown'}
+        Date: {application.submitted_at.strftime('%Y-%m-%d %H:%M:%S')}
+        
+        Please log in to the admin portal to review and process this application.
+        """
+        
+        # Send email to admins
+        try:
+            mail_admins(subject, message, fail_silently=True)
+        except Exception as e:
+            # Log the error, but don't block the application submission
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to send admin notification for agent application: {e}")
+
+class AdminAgentApplicationSubmitView(generics.CreateAPIView):
+    """
+    API endpoint for admins to submit an agent application on behalf of a user.
+    """
+    serializer_class = AdminAgentApplicationSerializer
+    permission_classes = [IsAuthenticated]
+    
+    def get_permissions(self):
+        """
+        Check if the user is an admin or an active agent who can create applications.
+        """
+        permission_classes = [IsAuthenticated]
+        user = self.request.user
+        
+        if not (user.is_admin or (user.is_agent and user.is_agent_active)):
+            permission_classes = [IsAdminUser]
+            
+        return [permission() for permission in permission_classes]
+    
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        return context
+    
+    def perform_create(self, serializer):
+        application = serializer.save()
+        
+        # If submitted by admin, automatically approve the application
+        if self.request.user.is_admin:
+            from django.utils import timezone
+            
+            # Update application status
+            application.status = 'APPROVED'
+            application.processed_at = timezone.now()
+            application.processed_by = self.request.user
+            application.save()
+            
+            # Update user agent status
+            user = application.user
+            user.is_agent = True
+            user.is_agent_active = True
+            user.agent_approved_at = timezone.now()
+            user.agent_approved_by = self.request.user
+            if application.created_by and application.created_by.is_agent and application.created_by != user:
+                user.agent_referred_by = application.created_by
+            user.save()
+            
+            # Send notification to the user
+            self.send_user_notification(application)
+    
+    def send_user_notification(self, application):
+        from django.conf import settings
+        from django.core.mail import send_mail
+        
+        # Prepare email content
+        subject = "Your Agent Application has been Approved"
+        message = f"""
+        Congratulations {application.first_name} {application.last_name}!
+        
+        Your application to become an Atlas agent has been approved.
+        You can now log in to your account and start using agent features.
+        
+        Thank you for joining our agent network.
+        
+        Regards,
+        The Atlas Team
+        """
+        
+        # Send email to the user
+        try:
+            from_email = settings.DEFAULT_FROM_EMAIL
+            send_mail(subject, message, from_email, [application.email], fail_silently=True)
+        except Exception as e:
+            # Log the error
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to send user notification for agent application: {e}")
+
+class AgentApplicationListView(generics.ListAPIView):
+    """
+    API endpoint for listing agent applications.
+    
+    Admins can see all applications.
+    Agents can see applications they created.
+    Regular users can see their own applications.
+    """
+    serializer_class = AgentApplicationListSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['first_name', 'last_name', 'email', 'status']
+    ordering_fields = ['submitted_at', 'updated_at', 'processed_at', 'status']
+    ordering = ['-submitted_at']
+    
+    def get_queryset(self):
+        user = self.request.user
+        
+        # Admins can see all applications
+        if user.is_admin:
+            return AgentApplication.objects.all()
+        
+        # Active agents can see applications they created
+        if user.is_agent and user.is_agent_active:
+            return AgentApplication.objects.filter(
+                models.Q(user=user) | models.Q(created_by=user)
+            )
+        
+        # Regular users can only see their own applications
+        return AgentApplication.objects.filter(user=user)
+
+class AgentApplicationDetailView(generics.RetrieveAPIView):
+    """
+    API endpoint for retrieving the details of a specific agent application.
+    """
+    serializer_class = AgentApplicationSerializer
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        user = self.request.user
+        
+        # Admins can see all applications
+        if user.is_admin:
+            return AgentApplication.objects.all()
+        
+        # Active agents can see applications they created
+        if user.is_agent and user.is_agent_active:
+            return AgentApplication.objects.filter(
+                models.Q(user=user) | models.Q(created_by=user)
+            )
+        
+        # Regular users can only see their own applications
+        return AgentApplication.objects.filter(user=user)
+
+class AgentApplicationResponseView(generics.UpdateAPIView):
+    """
+    API endpoint for admins to respond to agent applications (approve/reject).
+    """
+    queryset = AgentApplication.objects.filter(status='PENDING')
+    serializer_class = AgentApplicationResponseSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        return context
+    
+    def perform_update(self, serializer):
+        application = serializer.save()
+        
+        # Send notification email to the applicant
+        status = application.status
+        if status in ['APPROVED', 'REJECTED']:
+            self.send_status_notification(application, status)
+    
+    def send_status_notification(self, application, status):
+        from django.conf import settings
+        from django.core.mail import send_mail
+        
+        # Prepare email content
+        if status == 'APPROVED':
+            subject = "Your Agent Application has been Approved"
+            message = f"""
+            Congratulations {application.first_name} {application.last_name}!
+            
+            Your application to become an Atlas agent has been approved.
+            You can now log in to your account and start using agent features.
+            
+            Thank you for joining our agent network.
+            
+            Regards,
+            The Atlas Team
+            """
+        else:
+            subject = "Your Agent Application Status Update"
+            message = f"""
+            Dear {application.first_name} {application.last_name},
+            
+            We regret to inform you that your application to become an Atlas agent has been declined.
+            
+            Reason: {application.rejection_reason}
+            
+            If you believe this is an error or would like to discuss this further,
+            please contact our support team.
+            
+            Regards,
+            The Atlas Team
+            """
+        
+        # Send email to the applicant
+        try:
+            from_email = settings.DEFAULT_FROM_EMAIL
+            send_mail(subject, message, from_email, [application.email], fail_silently=True)
+        except Exception as e:
+            # Log the error
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to send status notification for agent application: {e}")
+
+class AgentListView(generics.ListAPIView):
+    """
+    API endpoint for listing agent users.
+    """
+    serializer_class = DetailedAgentSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['email', 'full_name', 'phone_number']
+    ordering_fields = ['date_joined', 'agent_approved_at']
+    ordering = ['-agent_approved_at']
+    
+    def get_queryset(self):
+        # Return only active agents
+        return User.objects.filter(is_agent=True, is_agent_active=True)
+
+class AdminUserDetailView(generics.RetrieveAPIView):
+    """
+    API endpoint for retrieving detailed user information including agent application status.
+    Only accessible by admin users.
+    """
+    serializer_class = AdminUserSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    lookup_field = 'id'
+    
+    def get_queryset(self):
+        return User.objects.all()
+
+class PendingAgentUsersView(generics.ListAPIView):
+    """
+    API endpoint for listing users with pending agent applications.
+    Only accessible by admin users.
+    """
+    serializer_class = AdminUserSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['email', 'full_name', 'company_name', 'atlas_id']
+    ordering_fields = ['email', 'date_joined', 'full_name']
+    
+    def get_queryset(self):
+        # Get users who have a pending agent application
+        return User.objects.filter(
+            agent_applications__status='PENDING'
+        ).distinct()
+
+class AgentDetailView(generics.RetrieveAPIView):
+    """
+    API endpoint for retrieving detailed information about a specific agent.
+    """
+    serializer_class = DetailedAgentSerializer
+    permission_classes = [IsAuthenticated]
+    lookup_field = 'id'
+    
+    def get_queryset(self):
+        # Only return active agents
+        return User.objects.filter(is_agent=True, is_agent_active=True)

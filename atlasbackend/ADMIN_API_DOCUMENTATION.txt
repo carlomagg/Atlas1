@@ -1,0 +1,712 @@
+ATLAS ADMIN PORTAL API DOCUMENTATION
+===================================
+
+Base URL: http://localhost:8000/api/admin/
+
+This document describes the API endpoints available in the Admin Portal, 
+which provides role-based access control for administrators.
+
+AUTHENTICATION
+-------------
+All endpoints require authentication with a valid JWT token.
+The user must have admin privileges (is_admin=True) and the appropriate permissions.
+
+Send the token in the Authorization header:
+Authorization: Bearer your_access_token
+
+
+PERMISSION MANAGEMENT
+-------------------
+
+1. List All Permissions
+---------------------
+Endpoint: /permissions/
+Method: GET
+Required Permission: admin_portal.view_permissions
+Response:
+[
+    {
+        "id": 1,
+        "name": "View Users",
+        "codename": "admin_portal.view_user",
+        "category": "USER"
+    },
+    ...
+]
+
+
+2. Create Permission
+------------------
+Endpoint: /permissions/
+Method: POST
+Required Permission: admin_portal.manage_permissions
+Payload:
+{
+    "name": "New Permission",
+    "codename": "admin_portal.new_permission",
+    "description": "This is a new permission",
+    "category": "USER"
+}
+
+Response:
+{
+    "id": 13,
+    "name": "New Permission",
+    "codename": "admin_portal.new_permission",
+    "description": "This is a new permission",
+    "category": "USER",
+    "created_at": "2023-05-15T10:30:00Z",
+    "updated_at": "2023-05-15T10:30:00Z"
+}
+
+
+3. Get Permission Details
+-----------------------
+Endpoint: /permissions/{id}/
+Method: GET
+Required Permission: admin_portal.view_permissions
+Response:
+{
+    "id": 1,
+    "name": "View Users",
+    "codename": "admin_portal.view_user",
+    "description": "Can view user details",
+    "category": "USER",
+    "created_at": "2023-05-15T10:30:00Z",
+    "updated_at": "2023-05-15T10:30:00Z"
+}
+
+
+4. Update Permission
+------------------
+Endpoint: /permissions/{id}/
+Method: PUT
+Required Permission: admin_portal.manage_permissions
+Payload:
+{
+    "name": "Updated Permission",
+    "codename": "admin_portal.updated_permission",
+    "description": "This is an updated permission",
+    "category": "USER"
+}
+
+Response:
+{
+    "id": 1,
+    "name": "Updated Permission",
+    "codename": "admin_portal.updated_permission",
+    "description": "This is an updated permission",
+    "category": "USER",
+    "created_at": "2023-05-15T10:30:00Z",
+    "updated_at": "2023-05-15T11:30:00Z"
+}
+
+
+5. Delete Permission
+------------------
+Endpoint: /permissions/{id}/
+Method: DELETE
+Required Permission: admin_portal.manage_permissions
+Response: 204 No Content
+
+
+ROLE MANAGEMENT
+-------------
+
+1. List All Roles
+---------------
+Endpoint: /roles/
+Method: GET
+Required Permission: admin_portal.view_roles
+Response:
+[
+    {
+        "id": 1,
+        "name": "Super Admin",
+        "description": "Has all admin permissions",
+        "permission_count": 12,
+        "is_system_role": true
+    },
+    ...
+]
+
+
+2. Create Role
+-------------
+Endpoint: /roles/
+Method: POST
+Required Permission: admin_portal.manage_roles
+Payload:
+{
+    "name": "Custom Role",
+    "description": "This is a custom role",
+    "permission_ids": [1, 2, 3]
+}
+
+Response:
+{
+    "id": 5,
+    "name": "Custom Role",
+    "description": "This is a custom role",
+    "permissions": [
+        {
+            "id": 1,
+            "name": "View Users",
+            "codename": "admin_portal.view_user",
+            "category": "USER"
+        },
+        ...
+    ],
+    "is_system_role": false,
+    "created_at": "2023-05-15T12:30:00Z",
+    "updated_at": "2023-05-15T12:30:00Z"
+}
+
+
+3. Get Role Details
+-----------------
+Endpoint: /roles/{id}/
+Method: GET
+Required Permission: admin_portal.view_roles
+Response:
+{
+    "id": 1,
+    "name": "Super Admin",
+    "description": "Has all admin permissions",
+    "permissions": [
+        {
+            "id": 1,
+            "name": "View Users",
+            "codename": "admin_portal.view_user",
+            "category": "USER"
+        },
+        ...
+    ],
+    "is_system_role": true,
+    "created_at": "2023-05-15T10:30:00Z",
+    "updated_at": "2023-05-15T10:30:00Z"
+}
+
+
+4. Update Role
+------------
+Endpoint: /roles/{id}/
+Method: PUT
+Required Permission: admin_portal.manage_roles
+Payload:
+{
+    "name": "Updated Role",
+    "description": "This is an updated role",
+    "permission_ids": [1, 2, 3, 4]
+}
+
+Response:
+{
+    "id": 5,
+    "name": "Updated Role",
+    "description": "This is an updated role",
+    "permissions": [...],
+    "is_system_role": false,
+    "created_at": "2023-05-15T12:30:00Z",
+    "updated_at": "2023-05-15T13:30:00Z"
+}
+
+Note: System roles (is_system_role=true) cannot have their names changed, but their permissions can be updated.
+
+
+5. Delete Role
+------------
+Endpoint: /roles/{id}/
+Method: DELETE
+Required Permission: admin_portal.manage_roles
+Response: 204 No Content
+
+Note: System roles (is_system_role=true) cannot be deleted.
+
+
+USER ROLE MANAGEMENT
+------------------
+
+1. List User Roles
+----------------
+Endpoint: /user-roles/
+Method: GET
+Required Permission: admin_portal.assign_roles
+Query Parameters (optional):
+- user_id: Filter by user ID
+- role_id: Filter by role ID
+Response:
+[
+    {
+        "id": 1,
+        "user": {
+            "id": 2,
+            "email": "admin@example.com",
+            "atlas_id": "ATL12345XY",
+            ...
+        },
+        "role": {
+            "id": 1,
+            "name": "Super Admin",
+            "description": "Has all admin permissions",
+            "permission_count": 12,
+            "is_system_role": true
+        },
+        "assigned_by": {
+            "id": 1,
+            "email": "superadmin@example.com",
+            ...
+        },
+        "effective_from": "2023-05-15T14:30:00Z",
+        "effective_until": null,
+        "is_active": true,
+        "created_at": "2023-05-15T14:30:00Z",
+        "updated_at": "2023-05-15T14:30:00Z"
+    },
+    ...
+]
+
+
+2. Assign Role to User
+--------------------
+Endpoint: /user-roles/
+Method: POST
+Required Permission: admin_portal.assign_roles
+Payload:
+{
+    "user_email": "user@example.com",
+    "role_id": 2,
+    "effective_until": "2024-05-15T00:00:00Z"  // Optional
+}
+
+Response:
+{
+    "id": 3,
+    "user": {
+        "id": 3,
+        "email": "user@example.com",
+        ...
+    },
+    "role": {
+        "id": 2,
+        "name": "User Manager",
+        ...
+    },
+    "assigned_by": {
+        "id": 1,
+        "email": "superadmin@example.com",
+        ...
+    },
+    "effective_from": "2023-05-15T15:30:00Z",
+    "effective_until": "2024-05-15T00:00:00Z",
+    "is_active": true,
+    "created_at": "2023-05-15T15:30:00Z",
+    "updated_at": "2023-05-15T15:30:00Z"
+}
+
+
+3. Get User Role Details
+----------------------
+Endpoint: /user-roles/{id}/
+Method: GET
+Required Permission: admin_portal.assign_roles
+Response:
+{
+    "id": 1,
+    "user": {...},
+    "role": {...},
+    "assigned_by": {...},
+    "effective_from": "2023-05-15T14:30:00Z",
+    "effective_until": null,
+    "is_active": true,
+    "created_at": "2023-05-15T14:30:00Z",
+    "updated_at": "2023-05-15T14:30:00Z"
+}
+
+
+4. Update User Role
+-----------------
+Endpoint: /user-roles/{id}/
+Method: PUT
+Required Permission: admin_portal.assign_roles
+Payload:
+{
+    "effective_until": "2023-12-31T00:00:00Z",
+    "is_active": false
+}
+
+Response:
+{
+    "id": 1,
+    "user": {...},
+    "role": {...},
+    "assigned_by": {...},
+    "effective_from": "2023-05-15T14:30:00Z",
+    "effective_until": "2023-12-31T00:00:00Z",
+    "is_active": false,
+    "created_at": "2023-05-15T14:30:00Z",
+    "updated_at": "2023-05-15T16:30:00Z"
+}
+
+
+5. Delete User Role
+-----------------
+Endpoint: /user-roles/{id}/
+Method: DELETE
+Required Permission: admin_portal.assign_roles
+Response: 204 No Content
+
+
+ADMIN USER MANAGEMENT
+-------------------
+
+1. List All Admin Users
+---------------------
+Endpoint: /admins/
+Method: GET
+Required Permission: admin_portal.view_user
+Response:
+[
+    {
+        "id": 1,
+        "email": "superadmin@example.com",
+        "atlas_id": "ATL12345XY",
+        "full_name": "Super Admin",
+        "title": "MR",
+        "company_name": "Atlas",
+        "country": "US",
+        "phone_number": "+12125552368",
+        "business_type": "ASSOCIATION",
+        "is_active": true,
+        "date_joined": "2023-05-15T10:00:00Z",
+        "last_login": "2023-05-15T16:30:00Z"
+    },
+    ...
+]
+
+
+2. Create Admin User
+------------------
+Endpoint: /create-admin/
+Method: POST
+Required Permission: admin_portal.create_admin
+Payload:
+{
+    "email": "newadmin@example.com",
+    "username": "newadmin",
+    "password": "StrongPass123!",
+    "confirm_password": "StrongPass123!",
+    "full_name": "New Admin",
+    "title": "MR",
+    "company_name": "Atlas",
+    "country": "US",
+    "phone_number": "+12125552368",
+    "business_type": "ASSOCIATION",
+    "role_ids": [2, 3]  // Optional, roles to assign
+}
+
+Response:
+{
+    "email": "newadmin@example.com",
+    "username": "newadmin",
+    "full_name": "New Admin",
+    "title": "MR",
+    "company_name": "Atlas",
+    "country": "US",
+    "phone_number": "+12125552368",
+    "business_type": "ASSOCIATION"
+}
+
+
+3. Promote User to Admin
+----------------------
+Endpoint: /promote-to-admin/
+Method: POST
+Required Permission: admin_portal.promote_to_admin
+Payload:
+{
+    "user_email": "user@example.com",
+    "role_ids": [2]  // Required, roles to assign
+}
+
+Response:
+{
+    "message": "User user@example.com has been successfully promoted to admin"
+}
+
+
+4. Create Regular User
+--------------------
+Endpoint: /create-user/
+Method: POST
+Required Permission: admin_portal.create_user
+Payload:
+{
+    "email": "newuser@example.com",
+    "username": "newuser",
+    "full_name": "New User",
+    "title": "MR",
+    "company_name": "Client Company",
+    "country": "US",
+    "phone_number": "+12125552368",
+    "business_type": "RETAILER",
+    "role_ids": [4]  // Optional, roles to assign
+}
+
+Response:
+{
+    "message": "User newuser@example.com created successfully. Welcome email sent."
+}
+
+Note: When a user is created by an admin, a welcome email is sent containing:
+- Temporary password
+- OTP code for email verification
+- Atlas ID
+
+
+5. Delete User
+------------
+Endpoint: /delete-user/{id}/
+Method: DELETE
+Required Permission: admin_portal.delete_user (for regular users) or admin_portal.delete_admin (for admin users)
+Response:
+{
+    "message": "User user@example.com deleted successfully"
+}
+
+
+USER PERMISSIONS
+--------------
+
+1. Get User Permissions
+---------------------
+Endpoint: /user-permissions/{id}/
+Method: GET
+Required Permission: admin_portal.view_user
+Response:
+{
+    "id": 2,
+    "email": "admin@example.com",
+    "full_name": "Admin User",
+    "atlas_id": "ATL12345XY",
+    "is_admin": true,
+    "is_superuser": false,
+    "roles": [
+        {
+            "id": 1,
+            "name": "Super Admin",
+            "description": "Has all admin permissions",
+            "permission_count": 12,
+            "is_system_role": true
+        }
+    ],
+    "permissions": [
+        {
+            "id": 1,
+            "name": "View Users",
+            "codename": "admin_portal.view_user",
+            "category": "USER"
+        },
+        ...
+    ]
+}
+
+
+2. Get Current User's Permissions
+-------------------------------
+Endpoint: /user-permissions/me/
+Method: GET
+Required Permission: admin_portal.view_user
+Response: Same as above but for the currently authenticated user
+
+
+ADDITIONAL INFORMATION
+--------------------
+
+1. Permission Categories:
+   - "USER": User Management
+   - "CONTENT": Content Management
+   - "SETTINGS": Settings Management
+   - "REPORTS": Reports Management
+   - "OTHER": Other
+
+2. System Roles:
+   - "Super Admin": Has all admin permissions
+   - "User Manager": Can manage regular users but not admins
+   - "Admin Manager": Can manage admin users
+   - "Role Manager": Can manage roles and permissions
+
+3. User Creation by Admin:
+   - When an admin creates a user, the user receives a welcome email with:
+     * Temporary password
+     * OTP code for email verification
+     * Atlas ID
+   - The user must verify their email using the OTP and is prompted to change their password upon first login
+
+4. Permission Codenames:
+   - Follow the format: app_name.action_resource
+   - Examples:
+     * admin_portal.view_user
+     * admin_portal.create_admin
+     * admin_portal.manage_roles
+
+=== Admin Agent Management APIs ===
+
+1. List Agent Applications (Admin View)
+   - Endpoint: /api/auth/agents/applications/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a list of all agent applications with detailed information
+   - Query Parameters:
+     - search: Search by first name, last name, email, or status
+     - ordering: Order by submitted_at, updated_at, processed_at, status (prefix with - for descending order)
+     - status: Filter by status (PENDING, APPROVED, REJECTED)
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "user_email": "user@example.com",
+         "user_full_name": "Jane Smith",
+         "first_name": "John",
+         "last_name": "Doe",
+         "phone_number": "+2348012345678",
+         "email": "john@example.com",
+         "status": "PENDING",
+         "submitted_at": "2023-06-20T10:30:45Z",
+         "updated_at": "2023-06-20T10:30:45Z",
+         "processed_at": null,
+         "created_by_email": "admin@example.com",
+         "processed_by_email": null
+       },
+       // More applications...
+     ]
+     ```
+
+2. Create Agent Application (Admin View)
+   - Endpoint: /api/auth/agents/admin-apply/
+   - Method: POST
+   - Authentication: Required (Admin only)
+   - Description: Create an agent application on behalf of a user (automatically approved)
+   - Request Body:
+     ```
+     {
+       "user_id": 123,
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",
+       "id_number": "DL12345678",
+       "id_document": <file>  // Optional, file upload
+     }
+     ```
+   - Response (201 Created):
+     ```
+     {
+       "id": 1,
+       "user_email": "user@example.com",
+       "user_full_name": "Jane Smith",
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",
+       "id_number": "DL12345678",
+       "id_document": "agent_documents/document.pdf",
+       "status": "APPROVED",  // Note: Automatically approved when created by admin
+       "submitted_at": "2023-06-20T10:30:45Z",
+       "updated_at": "2023-06-20T10:30:45Z"
+     }
+     ```
+
+3. View Agent Application Details (Admin View)
+   - Endpoint: /api/auth/agents/applications/{id}/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get detailed information about a specific agent application
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",
+       "id_number": "DL12345678",
+       "id_document": "agent_documents/document.pdf",
+       "status": "PENDING",
+       "submitted_at": "2023-06-20T10:30:45Z",
+       "updated_at": "2023-06-20T10:30:45Z",
+       "rejection_reason": null
+     }
+     ```
+
+4. Approve/Reject Agent Application
+   - Endpoint: /api/auth/agents/applications/{id}/respond/
+   - Method: PUT
+   - Authentication: Required (Admin only)
+   - Description: Approve or reject an agent application
+   - Request Body:
+     ```
+     {
+       "status": "APPROVED"  // Options: APPROVED, REJECTED
+       "rejection_reason": "Some reason"  // Required if status is REJECTED
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "status": "APPROVED",
+       "rejection_reason": null
+     }
+     ```
+   - Notes:
+     - When an application is approved:
+       - The user's is_agent flag is set to true
+       - The user's is_agent_active flag is set to true
+       - The agent_approved_at timestamp is set
+       - The agent_approved_by field is set to the admin user
+     - When an application is rejected:
+       - A rejection reason must be provided
+       - Email notification is sent to the applicant
+
+5. List All Active Agents
+   - Endpoint: /api/auth/agents/list/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a list of all active agents in the system
+   - Query Parameters:
+     - search: Search by email, full name, or phone number
+     - ordering: Order by date_joined, agent_approved_at (prefix with - for descending order)
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "email": "agent@example.com",
+         "atlas_id": "ATL123456",
+         "title": "MR",
+         "full_name": "John Agent",
+         "company_name": "Agent Company",
+         "country": "NG",
+         "phone_number": "+2348012345678",
+         "business_type": "RETAILER",
+         "is_email_verified": true,
+         "is_active": true,
+         "date_joined": "2023-05-15T09:23:17Z",
+         "last_login": "2023-06-20T14:50:32Z"
+       },
+       // More agents...
+     ]
+     ``` 

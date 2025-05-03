@@ -93,12 +93,17 @@ The application will automatically use Cloudinary for media storage when these c
    python atlasbackend/manage.py createsuperuser
    ```
 
-3. Start the development server:
+3. Set up initial admin permissions and roles:
+   ```
+   python atlasbackend/manage.py setup_admin_permissions
+   ```
+
+4. Start the development server:
    ```
    python atlasbackend/manage.py runserver
    ```
 
-4. Access the API at `http://localhost:8000/`
+5. Access the API at `http://localhost:8000/`
 
 ## Additional Configuration
 
@@ -114,4 +119,10 @@ Email settings are also managed through the `.env` file. Update the email settin
 ## Project Structure
 
 - `accounts/`: User authentication and profile management
-- `atlasbackend/`: Main project settings and configuration 
+- `admin_portal/`: Admin user management, permissions, and roles
+- `atlasbackend/`: Main project settings and configuration
+
+## API Documentation
+
+- General API endpoints: See `atlasbackend/API_DOCUMENTATION.txt`
+- Admin portal API endpoints: See `atlasbackend/ADMIN_API_DOCUMENTATION.txt` 
