@@ -201,6 +201,9 @@ class UserAdmin(BaseUserAdmin):
     form = UserChangeForm
     add_form = UserCreationForm
     inlines = [AgentApplicationInline]
+    
+    # Add actions
+    actions = [promote_to_admin]
 
     # The fields to be used in displaying the User model.
     list_display = ('email', 'full_name', 'atlas_id', 'is_admin', 'is_agent', 'is_agent_active', 'agent_status_display')

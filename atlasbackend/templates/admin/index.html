@@ -1,0 +1,89 @@
+{% extends "admin/base_site.html" %}
+{% load i18n static %}
+
+{% block extrastyle %}
+{{ block.super }}
+<style>
+.dashboard-charts {
+    display: flex;
+    flex-wrap: wrap;
+    margin: -10px;
+    margin-bottom: 20px;
+}
+.chart-container {
+    flex: 1 1 45%;
+    min-width: 300px;
+    margin: 10px;
+    background: #fff;
+    border-radius: 4px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.24);
+    overflow: hidden;
+}
+.chart-header {
+    padding: 15px;
+    border-bottom: 1px solid #eee;
+    font-weight: bold;
+    background: #f9f9f9;
+}
+.chart-body {
+    padding: 15px;
+    height: 350px;
+    position: relative;
+}
+.dashboard-title {
+    margin: 10px 10px 20px 10px;
+    font-size: 24px;
+    font-weight: 300;
+    color: #333;
+}
+@media (max-width: 767px) {
+    .chart-container {
+        flex: 1 1 100%;
+    }
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+    <h1 class="dashboard-title">Atlas Admin Dashboard</h1>
+    
+    <div class="dashboard-charts">
+        <div class="chart-container">
+            <div class="chart-header">
+                User Registration Stats
+            </div>
+            <div class="chart-body">
+                <canvas id="user-registration-chart"></canvas>
+            </div>
+        </div>
+        
+        <div class="chart-container">
+            <div class="chart-header">
+                Agent Application Activity
+            </div>
+            <div class="chart-body">
+                <canvas id="agent-application-chart"></canvas>
+            </div>
+        </div>
+        
+        <div class="chart-container">
+            <div class="chart-header">
+                User Types Distribution
+            </div>
+            <div class="chart-body">
+                <canvas id="user-types-chart"></canvas>
+            </div>
+        </div>
+        
+        <div class="chart-container">
+            <div class="chart-header">
+                Recent Activity
+            </div>
+            <div class="chart-body">
+                <canvas id="recent-activity-chart"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %} 

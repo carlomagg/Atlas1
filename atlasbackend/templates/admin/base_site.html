@@ -1,0 +1,67 @@
+{% extends 'admin/base.html' %}
+{% load static %}
+
+{% block extrahead %}
+{{ block.super }}
+<!-- Chart.js from CDN -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js" 
+        integrity="sha512-ElRFoEQdI5Ht6kZvyzXhYG9NqjtkmlkfYk0wr6wHxU9JEHakS7UJZNeml5ALk+8IKlU6jDgMabC3vkumRokgJA==" 
+        crossorigin="anonymous" 
+        referrerpolicy="no-referrer"></script>
+
+<!-- Load the chart scripts -->
+<script src="{% static 'admin/js/charts/user_stats.js' %}"></script>
+<script src="{% static 'admin/js/charts/agent_stats.js' %}"></script>
+<script src="{% static 'admin/js/charts/user_types.js' %}"></script>
+<script src="{% static 'admin/js/charts/activity_stats.js' %}"></script>
+<script src="{% static 'admin/js/charts/stats.js' %}"></script>
+{% endblock %}
+
+{% block content %}
+{{ block.super }}
+<div class="row">
+    <div class="col-lg-6">
+        <div class="card mb-4">
+            <div class="card-header">
+                <h3 class="card-title">User Registration Stats</h3>
+            </div>
+            <div class="card-body">
+                <canvas id="user-registration-chart" height="400"></canvas>
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-lg-6">
+        <div class="card mb-4">
+            <div class="card-header">
+                <h3 class="card-title">Agent Application Activity</h3>
+            </div>
+            <div class="card-body">
+                <canvas id="agent-application-chart" height="400"></canvas>
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-lg-6">
+        <div class="card mb-4">
+            <div class="card-header">
+                <h3 class="card-title">User Types Distribution</h3>
+            </div>
+            <div class="card-body">
+                <canvas id="user-types-chart" height="400"></canvas>
+            </div>
+        </div>
+    </div>
+    
+    <div class="col-lg-6">
+        <div class="card mb-4">
+            <div class="card-header">
+                <h3 class="card-title">Recent Activity</h3>
+            </div>
+            <div class="card-body">
+                <canvas id="recent-activity-chart" height="400"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %} 
