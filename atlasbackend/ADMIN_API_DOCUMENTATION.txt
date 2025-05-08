@@ -520,6 +520,89 @@ Required Permission: admin_portal.view_user
 Response: Same as above but for the currently authenticated user
 
 
+PRE-REGISTRATION MANAGEMENT
+-------------------------
+
+1. List All Pre-Registrations
+---------------------------
+Endpoint: /api/auth/pre-registrations/
+Method: GET
+Required Permission: Is Admin
+Description: Get a list of all pre-registrations with their verification status
+Response:
+[
+    {
+        "id": 1,
+        "email": "user@example.com",
+        "otp": "1234",
+        "otp_created_at": "2023-05-15T10:30:00Z",
+        "is_verified": true
+    },
+    ...
+]
+
+2. Get Pre-Registration Details
+----------------------------
+Endpoint: /api/auth/pre-registrations/{id}/
+Method: GET
+Required Permission: Is Admin
+Description: Get details of a specific pre-registration
+Response:
+{
+    "id": 1,
+    "email": "user@example.com",
+    "otp": "1234",
+    "otp_created_at": "2023-05-15T10:30:00Z",
+    "is_verified": true
+}
+
+3. Update Pre-Registration
+------------------------
+Endpoint: /api/auth/pre-registrations/{id}/
+Method: PUT
+Required Permission: Is Admin
+Description: Update a pre-registration record (e.g., mark as verified)
+Request Body:
+{
+    "email": "user@example.com",
+    "otp": "5678",
+    "is_verified": true
+}
+Response:
+{
+    "message": "Pre-registration user@example.com updated successfully",
+    "pre_registration": {
+        "id": 1,
+        "email": "user@example.com",
+        "otp": "5678",
+        "otp_created_at": "2023-05-15T10:30:00Z",
+        "is_verified": true
+    }
+}
+
+4. Delete Pre-Registration
+------------------------
+Endpoint: /api/auth/pre-registrations/{id}/
+Method: DELETE
+Required Permission: Is Admin
+Description: Delete a pre-registration record
+Response:
+{
+    "message": "Pre-registration user@example.com deleted successfully"
+}
+
+5. Clean Up Pre-Registrations
+---------------------------
+Endpoint: /api/auth/pre-registrations/cleanup/
+Method: GET
+Required Permission: Is Admin
+Description: Delete all pre-registration records (utility endpoint)
+Response:
+{
+    "message": "Successfully deleted 25 pre-registration records"
+}
+
+
 ADDITIONAL INFORMATION
 --------------------
 
@@ -709,4 +792,90 @@ ADDITIONAL INFORMATION
        },
        // More agents...
      ]
-     ``` 
+     ```
+
+6. List Users with Pending Agent Applications
+   - Endpoint: /api/auth/admin/pending-agent-users/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a list of users with pending agent applications
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "email": "user@example.com",
+         "atlas_id": "ATL123456",
+         "full_name": "John User",
+         "agent_application_id": 5,
+         "agent_application_submitted_at": "2023-06-20T10:30:45Z"
+       },
+       // More users...
+     ]
+     ```
+
+BUSINESS VERIFICATION DASHBOARD
+---------------------------
+
+1. List Users with Pending Business Verifications
+   - Endpoint: /api/auth/admin/pending-business-verification-users/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a list of users with pending business verifications
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "email": "user@example.com",
+         "atlas_id": "ATL123456",
+         "full_name": "John User",
+         "verification_id": 3,
+         "verification_submitted_at": "2023-06-20T10:30:45Z"
+       },
+       // More users...
+     ]
+     ```
+
+CHART DATA API
+-------------
+
+1. Get Chart Data
+---------------
+Endpoint: /charts/
+Method: GET
+Required Permission: is_admin=True
+Query Parameters:
+- chart_type: Type of chart data to retrieve (default returns a list of available chart types)
+
+Available chart types:
+- user_registrations: User registrations over the last 30 days
+- user_by_country: Top 10 countries by user count
+- agent_application_status: Agent applications by status
+- business_verification_status: Business verifications by status
+- business_type_distribution: Users by business type
+
+Example Response for chart_type=user_registrations:
+{
+    "labels": ["2023-05-15", "2023-05-16", ...],
+    "datasets": [{
+        "label": "User Registrations",
+        "data": [5, 8, 12, ...],
+        "backgroundColor": "rgba(54, 162, 235, 0.2)",
+        "borderColor": "rgba(54, 162, 235, 1)",
+        "borderWidth": 1
+    }]
+}
+
+Example Response for no chart_type (default):
+{
+    "available_chart_types": [
+        "user_registrations",
+        "user_by_country",
+        "agent_application_status",
+        "business_verification_status",
+        "business_type_distribution"
+    ]
+}
+
+Note: The response format is compatible with Chart.js, a popular JavaScript charting library. 

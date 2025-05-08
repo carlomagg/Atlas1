@@ -26,6 +26,13 @@ from .views import (
     AdminAgentApplicationSubmitView,
     AdminUserDetailView,
     PendingAgentUsersView,
+    # Business verification views
+    BusinessVerificationSubmitView,
+    BusinessVerificationListView,
+    BusinessVerificationDetailView,
+    BusinessVerificationResponseView,
+    UserBusinessVerificationDetailView,
+    PendingBusinessVerificationUsersView,
 )
 
 urlpatterns = [
@@ -69,4 +76,14 @@ urlpatterns = [
     
     # List users with pending agent applications
     path('admin/pending-agent-users/', PendingAgentUsersView.as_view(), name='pending-agent-users'),
+    
+    # Business verification endpoints
+    path('business-verification/apply/', BusinessVerificationSubmitView.as_view(), name='business-verification-apply'),
+    path('business-verification/status/', UserBusinessVerificationDetailView.as_view(), name='business-verification-status'),
+    path('business-verification/applications/', BusinessVerificationListView.as_view(), name='business-verification-list'),
+    path('business-verification/applications/<int:pk>/', BusinessVerificationDetailView.as_view(), name='business-verification-detail'),
+    path('business-verification/applications/<int:pk>/respond/', BusinessVerificationResponseView.as_view(), name='business-verification-respond'),
+    
+    # List users with pending business verifications
+    path('admin/pending-business-verification-users/', PendingBusinessVerificationUsersView.as_view(), name='pending-business-verification-users'),
 ] 

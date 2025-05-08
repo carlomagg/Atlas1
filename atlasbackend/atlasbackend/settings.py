@@ -14,6 +14,9 @@ import os
 from pathlib import Path
 from datetime import timedelta
 import environ
+import cloudinary
+import cloudinary.uploader
+import cloudinary.api
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -39,7 +42,6 @@ ALLOWED_HOSTS = ['localhost', '127.0.0.1']
 # Application definition
 
 INSTALLED_APPS = [
-    'jazzmin',  # Django Jazzmin Admin (modern theme)
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -47,14 +49,14 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     # Third party apps
+    'cloudinary',
+    'cloudinary_storage',
     'rest_framework',
     'rest_framework_simplejwt',
     'rest_framework_simplejwt.token_blacklist',
     'corsheaders',
     'django_countries',
     'phonenumber_field',
-    'cloudinary',
-    'cloudinary_storage',
     # Local apps
     'accounts',
     'admin_portal',
@@ -78,6 +80,7 @@ AUTH_USER_MODEL = 'accounts.User'
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'rest_framework.authentication.SessionAuthentication',  # Added for Django admin compatibility
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -225,103 +228,17 @@ CLOUDINARY_STORAGE = {
     'API_SECRET': env('CLOUDINARY_API_SECRET', default=''),
 }
 
-# If Cloudinary credentials are provided, use Cloudinary for media storage
-if all([CLOUDINARY_STORAGE['CLOUD_NAME'], CLOUDINARY_STORAGE['API_KEY'], CLOUDINARY_STORAGE['API_SECRET']]):
-    DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
+# Initialize Cloudinary
+cloudinary.config(
+    cloud_name=env('CLOUDINARY_CLOUD_NAME'),
+    api_key=env('CLOUDINARY_API_KEY'),
+    api_secret=env('CLOUDINARY_API_SECRET')
+)
+
+# Always use Cloudinary for media storage
+DEFAULT_FILE_STORAGE = 'cloudinary_storage.storage.MediaCloudinaryStorage'
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-
-# Jazzmin Settings
-JAZZMIN_SETTINGS = {
-    # title of the window (Will default to current_admin_site.site_title if absent or None)
-    "site_title": "Atlas Admin",
-    # Title on the brand, and login screen (19 chars max) (defaults to current_admin_site.site_header if absent or None)
-    "site_header": "Atlas",
-    # Logo to use for your site, must be present in static files
-    "site_logo": None,
-    # Logo to use for login form in dark themes
-    "login_logo": None,
-    # CSS classes that are applied to the logo
-    "site_logo_classes": "img-circle",
-    # Welcome text on the login screen
-    "welcome_sign": "Welcome to Atlas Admin Portal",
-    # Copyright on the footer
-    "copyright": "Atlas Ltd",
-    # List of model admins to search from the search bar
-    "search_model": ["accounts.User", "admin_portal.Role", "admin_portal.Permission"],
-    # Field name on user model that contains avatar image
-    "user_avatar": None,
-    # Theme
-    "theme": "default",
-    "dark_mode_theme": None,
-    # Links to put along the top menu
-    "topmenu_links": [
-        # Url that gets reversed (Permissions can be added)
-        {"name": "Home", "url": "admin:index", "permissions": ["auth.view_user"]},
-        # App with dropdown menu to all its models pages
-        {"app": "accounts"},
-        {"app": "admin_portal"},
-    ],
-    # Icons for the apps/models
-    "icons": {
-        "accounts": "fas fa-users-cog",
-        "admin_portal": "fas fa-shield-alt",
-        "accounts.user": "fas fa-user",
-        "admin_portal.role": "fas fa-user-tag",
-        "admin_portal.permission": "fas fa-lock",
-        "admin_portal.userrole": "fas fa-user-shield",
-    },
-    # UI Customizer
-    # Hide these apps when generating side menu e.g (auth)
-    "hide_apps": [],
-    # Hide these models when generating side menu (e.g auth.user)
-    "hide_models": [],
-    # Custom links to append to app groups, keyed on app name
-    "custom_links": {},
-    # Custom icons for side menu apps/models
-    # Font Awesome icons (https://fontawesome.com/icons)
-    "default_icon_parents": "fas fa-chevron-circle-right",
-    "default_icon_children": "fas fa-circle",
-    
-    # We'll use our custom dashboard template instead
-    "show_ui_builder": True,
-    "changeform_format": "horizontal_tabs",
-    "changeform_format_overrides": {},
-    "language_chooser": False,
-}
-
-# Admin customization
-JAZZMIN_UI_TWEAKS = {
-    "navbar_small_text": False,
-    "footer_small_text": False,
-    "body_small_text": False,
-    "brand_small_text": False,
-    "brand_colour": "navbar-primary",
-    "accent": "accent-primary",
-    "navbar": "navbar-dark",
-    "no_navbar_border": False,
-    "navbar_fixed": False,
-    "layout_boxed": False,
-    "footer_fixed": False,
-    "sidebar_fixed": False,
-    "sidebar": "sidebar-dark-primary",
-    "sidebar_nav_small_text": False,
-    "sidebar_disable_expand": False,
-    "sidebar_nav_child_indent": False,
-    "sidebar_nav_compact_style": False,
-    "sidebar_nav_legacy_style": False,
-    "sidebar_nav_flat_style": False,
-    "theme": "default",
-    "dark_mode_theme": None,
-    "button_classes": {
-        "primary": "btn-outline-primary",
-        "secondary": "btn-outline-secondary",
-        "info": "btn-outline-info",
-        "warning": "btn-outline-warning",
-        "danger": "btn-outline-danger",
-        "success": "btn-outline-success"
-    }
-}

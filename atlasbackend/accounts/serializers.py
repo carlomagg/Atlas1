@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.contrib.auth.password_validation import validate_password
 from phonenumber_field.serializerfields import PhoneNumberField
 from django_countries.serializers import CountryFieldMixin
-from .models import PreRegistration, AgentApplication
+from .models import PreRegistration, AgentApplication, BusinessVerification, BusinessOwner
 from .utils import generate_unique_atlas_id
 import phonenumbers
 
@@ -130,9 +130,10 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
         fields = ('id', 'email', 'atlas_id', 'title', 'full_name', 'company_name', 
                   'country', 'phone_number', 'business_type', 'is_email_verified',
                   'is_active', 'date_joined', 'last_login', 'is_agent', 'is_agent_active',
-                  'agent_approved_at')
+                  'agent_approved_at', 'business_verification_status', 'business_verified_at')
         read_only_fields = ('id', 'email', 'atlas_id', 'date_joined', 'last_login',
-                           'is_agent', 'is_agent_active', 'agent_approved_at')
+                           'is_agent', 'is_agent_active', 'agent_approved_at',
+                           'business_verification_status', 'business_verified_at')
     
     def validate(self, attrs):
         # Validate that phone number country code matches the selected country
@@ -325,9 +326,10 @@ class AdminUserSerializer(UserSerializer):
     Extended User serializer for admin use that includes agent application information.
     """
     agent_application_status = serializers.SerializerMethodField()
+    business_verification_details = serializers.SerializerMethodField()
     
     class Meta(UserSerializer.Meta):
-        fields = UserSerializer.Meta.fields + ('agent_application_status',)
+        fields = UserSerializer.Meta.fields + ('agent_application_status', 'business_verification_details')
     
     def get_agent_application_status(self, obj):
         # Try to get the latest agent application for this user
@@ -340,7 +342,21 @@ class AdminUserSerializer(UserSerializer):
                 'processed_at': latest_application.processed_at,
                 'rejection_reason': latest_application.rejection_reason
             }
-        return None 
+        return None
+    
+    def get_business_verification_details(self, obj):
+        # Try to get the latest business verification for this user
+        latest_verification = obj.business_verifications.order_by('-submitted_at').first()
+        if latest_verification:
+            return {
+                'id': latest_verification.id,
+                'company_legal_name': latest_verification.company_legal_name,
+                'status': latest_verification.status,
+                'submitted_at': latest_verification.submitted_at,
+                'processed_at': latest_verification.processed_at,
+                'rejection_reason': latest_verification.rejection_reason
+            }
+        return None
 
 class DetailedAgentSerializer(AdminUserSerializer):
     """
@@ -376,3 +392,244 @@ class DetailedAgentSerializer(AdminUserSerializer):
             }
         
         return None 
+
+class BusinessOwnerSerializer(serializers.ModelSerializer):
+    """
+    Serializer for additional business owners in a business verification application
+    """
+    class Meta:
+        model = BusinessOwner
+        fields = [
+            'ownership_percentage', 'phone_number', 'date_of_birth', 
+            'country_of_citizenship', 'national_id_number', 'country_of_residence',
+            'home_address', 'state', 'relationship_to_company', 'local_government',
+            'city', 'photo_id'
+        ]
+
+class BusinessVerificationSerializer(serializers.ModelSerializer):
+    """
+    Serializer for submitting a business verification application
+    """
+    owners = BusinessOwnerSerializer(many=True, required=False)
+    certificate_of_incorporation = serializers.FileField(required=True)
+    photo_id = serializers.FileField(required=True)
+    industry = serializers.ChoiceField(choices=[
+        ('Electronics and Gadget', 'Electronics and Gadget'),
+        ('Home & Living', 'Home & Living'),
+        ('Fashion Apparel', 'Fashion Apparel'),
+        ('Computer Product', 'Computer Product'),
+        ('Construction & Decoration', 'Construction & Decoration'),
+        ('Lights & Lightening', 'Lights & Lightening'),
+        ('Arts & Crafts', 'Arts & Crafts'),
+        ('Jewelry & Accessories', 'Jewelry & Accessories'),
+        ('Others', 'Others')
+    ])
+    
+    # Define choices to match frontend radio button values
+    ownership_status = serializers.ChoiceField(choices=[
+        ('YES_25_OR_MORE', 'Yes, at least one person owns 25% or more of this company'),
+        ('NO_25_OR_MORE', 'No, no one owns 25% or more of the company'),
+    ])
+    
+    # Define choices for applicant ownership dropdown
+    are_you_an_owner_of_this_business = serializers.ChoiceField(choices=[
+        ('OWN_25_OR_MORE', 'Yes, I own 25% or more'),
+        ('OWN_LESS_THAN_25', 'Yes, I own less than 25%'),
+        ('NOT_OWNER', 'No, I am not the owner'),
+    ])
+    
+    class Meta:
+        model = BusinessVerification
+        fields = [
+            # Business Details
+            'company_legal_name', 'industry',
+            # Business Address
+            'company_address', 'state', 'local_government', 'city',
+            # Organization Details
+            'products_description',
+            # Incorporation Details
+            'company_registration_number', 'incorporation_type', 'certificate_of_incorporation',
+            # Applicant Details
+            'are_you_an_owner_of_this_business', 'relationship_to_company', 'date_of_birth',
+            'country_of_citizenship', 'national_id_number', 'country_of_residence',
+            'home_address', 'applicant_state', 'applicant_local_government', 'applicant_city',
+            'photo_id',
+            # Ownership
+            'has_ownership_25_percent', 'ownership_status',
+            # Owner details
+            'owners'
+        ]
+    
+    def create(self, validated_data):
+        # Extract owners data if present
+        owners_data = validated_data.pop('owners', [])
+        
+        # Set user from context
+        user = self.context['request'].user
+        validated_data['user'] = user
+        
+        # Update user's verification status to PENDING
+        user.business_verification_status = 'PENDING'
+        user.save()
+        
+        # Set has_ownership_25_percent based on ownership_status
+        if validated_data.get('ownership_status') == 'YES_25_OR_MORE':
+            validated_data['has_ownership_25_percent'] = True
+        else:
+            validated_data['has_ownership_25_percent'] = False
+        
+        # Create the verification record
+        verification = BusinessVerification.objects.create(**validated_data)
+        
+        # Create the business owners
+        for owner_data in owners_data:
+            BusinessOwner.objects.create(
+                business_verification=verification,
+                **owner_data
+            )
+        
+        return verification
+    
+    def to_representation(self, instance):
+        """Add certificate and photo URLs to the response"""
+        representation = super().to_representation(instance)
+        
+        # Add URLs for file fields if they exist
+        if instance.certificate_of_incorporation:
+            representation['certificate_of_incorporation_url'] = instance.certificate_of_incorporation.url
+        
+        if instance.photo_id:
+            representation['photo_id_url'] = instance.photo_id.url
+        
+        # Include owner details with photo URLs
+        owners_data = []
+        for owner in instance.owners.all():
+            owner_data = BusinessOwnerSerializer(owner).data
+            if owner.photo_id:
+                owner_data['photo_id_url'] = owner.photo_id.url
+            owners_data.append(owner_data)
+        
+        representation['owners'] = owners_data
+        
+        return representation
+
+class BusinessOwnerDetailSerializer(serializers.ModelSerializer):
+    """
+    Serializer for displaying additional business owners details
+    """
+    photo_id = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = BusinessOwner
+        fields = '__all__'
+    
+    def get_photo_id(self, obj):
+        if obj.photo_id:
+            return obj.photo_id.url
+        return None
+
+class BusinessVerificationDetailSerializer(serializers.ModelSerializer):
+    """
+    Serializer for retrieving detailed business verification data
+    """
+    owners = BusinessOwnerDetailSerializer(many=True, read_only=True)
+    user_email = serializers.SerializerMethodField()
+    user_full_name = serializers.SerializerMethodField()
+    certificate_of_incorporation_url = serializers.SerializerMethodField()
+    photo_id_url = serializers.SerializerMethodField()
+    processed_by_email = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = BusinessVerification
+        fields = '__all__'
+    
+    def get_user_email(self, obj):
+        return obj.user.email if obj.user else None
+    
+    def get_user_full_name(self, obj):
+        return obj.user.full_name if obj.user else None
+    
+    def get_certificate_of_incorporation_url(self, obj):
+        if obj.certificate_of_incorporation:
+            return obj.certificate_of_incorporation.url
+        return None
+    
+    def get_photo_id_url(self, obj):
+        if obj.photo_id:
+            return obj.photo_id.url
+        return None
+    
+    def get_processed_by_email(self, obj):
+        return obj.processed_by.email if obj.processed_by else None
+
+class BusinessVerificationListSerializer(serializers.ModelSerializer):
+    """
+    Serializer for listing business verification applications
+    """
+    user_email = serializers.SerializerMethodField()
+    user_full_name = serializers.SerializerMethodField()
+    processed_by_email = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = BusinessVerification
+        fields = [
+            'id', 'user_email', 'user_full_name', 'company_legal_name', 
+            'status', 'submitted_at', 'processed_at', 'processed_by_email'
+        ]
+    
+    def get_user_email(self, obj):
+        return obj.user.email if obj.user else None
+    
+    def get_user_full_name(self, obj):
+        return obj.user.full_name if obj.user else None
+    
+    def get_processed_by_email(self, obj):
+        return obj.processed_by.email if obj.processed_by else None
+
+class BusinessVerificationResponseSerializer(serializers.ModelSerializer):
+    """
+    Serializer for admins to approve or reject business verification applications
+    """
+    status = serializers.ChoiceField(choices=['APPROVED', 'REJECTED'])
+    rejection_reason = serializers.CharField(required=False, allow_blank=True)
+    
+    class Meta:
+        model = BusinessVerification
+        fields = ['status', 'rejection_reason']
+    
+    def validate(self, attrs):
+        # If status is REJECTED, rejection_reason is required
+        if attrs.get('status') == 'REJECTED' and not attrs.get('rejection_reason'):
+            raise serializers.ValidationError({"rejection_reason": "Rejection reason is required when rejecting a verification"})
+        return attrs
+    
+    def update(self, instance, validated_data):
+        from django.utils import timezone
+        
+        # Get the admin processing the verification
+        admin = self.context['request'].user
+        
+        # Update the verification status
+        instance.status = validated_data.get('status', instance.status)
+        
+        # If rejecting, add the rejection reason
+        if instance.status == 'REJECTED':
+            instance.rejection_reason = validated_data.get('rejection_reason')
+            instance.user.business_verification_status = 'REJECTED'
+        
+        # Mark as processed
+        instance.processed_at = timezone.now()
+        instance.processed_by = admin
+        
+        # Update the user's business verification status if approved
+        if instance.status == 'APPROVED':
+            user = instance.user
+            user.business_verification_status = 'VERIFIED'
+            user.business_verified_at = timezone.now()
+            user.business_verified_by = admin
+            user.save()
+        elif instance.status == 'REJECTED':
+            instance.user.save()
+        
+        instance.save()
+        return instance

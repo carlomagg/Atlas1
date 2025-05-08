@@ -799,3 +799,486 @@ Note: This performs a soft delete by setting is_active to false rather than actu
        ]
      }
      ``` 
+
+=== Business Verification ===
+
+1. Submit Business Verification Application
+   - Endpoint: /api/auth/business-verification/apply/
+   - Method: POST
+   - Authentication: Required
+   - Description: Submit a business verification application
+   - Request Body:
+     ```
+     {
+       "company_legal_name": "Example Company Ltd",
+       "industry": "Electronics and Gadget",  // Options: "Electronics and Gadget", "Home & Living", "Fashion Apparel", "Computer Product", "Construction & Decoration", "Lights & Lightening", "Arts & Crafts", "Jewelry & Accessories", "Others"
+       "company_address": "123 Business Avenue",
+       "state": "Lagos",
+       "local_government": "Ikeja",
+       "city": "Lagos",
+       "products_description": "We provide software development and IT consulting services",
+       "company_registration_number": "RC123456",
+       "incorporation_type": "PRIVATE_LIMITED_COMPANY",  // Options: SOLE_PROPRIETORSHIP, PRIVATE_LIMITED_COMPANY, PUBLIC_LIMITED_COMPANY, PUBLIC_COMPANY_LIMITED_BY_GUARANTEE, PRIVATE_UNLIMITED_COMPANY
+       "certificate_of_incorporation": (file upload),
+       "ownership_status": "OWN_25_OR_MORE",  // Options: OWN_25_OR_MORE, OWN_LESS_THAN_25, NOT_OWNER
+       "relationship_to_company": "FOUNDER",  // Options: FOUNDER, CO_FOUNDER, EXECUTIVE, SENIOR_LEADERSHIP, OTHERS
+       "date_of_birth": "1980-01-15",
+       "country_of_citizenship": "Nigeria",
+       "national_id_number": "12345678901",
+       "country_of_residence": "Nigeria",
+       "home_address": "456 Residential Street",
+       "applicant_state": "Lagos",
+       "applicant_local_government": "Ikeja",
+       "applicant_city": "Lagos",
+       "photo_id": (file upload),
+       "has_ownership_25_percent": true,
+       "owners": [
+         {
+           "ownership_percentage": 51,
+           "phone_number": "+2348087654321",
+           "date_of_birth": "1985-05-20",
+           "country_of_citizenship": "Nigeria",
+           "national_id_number": "12345678901",
+           "country_of_residence": "Nigeria",
+           "home_address": "789 Owner Street",
+           "state": "Lagos",
+           "relationship_to_company": "CO_FOUNDER",  // Options: FOUNDER, CO_FOUNDER, EXECUTIVE, SENIOR_LEADERSHIP, OTHERS
+           "local_government": "Ikeja",
+           "city": "Lagos",
+           "photo_id": (file upload)
+         }
+       ]
+     }
+     ```
+   - Response (201 Created):
+     ```
+     {
+       "id": 1,
+       "company_legal_name": "Example Company Ltd",
+       "industry": "Electronics and Gadget",
+       "company_address": "123 Business Avenue",
+       "state": "Lagos",
+       "local_government": "Ikeja",
+       "city": "Lagos",
+       "products_description": "We provide software development and IT consulting services",
+       "company_registration_number": "RC123456",
+       "incorporation_type": "PRIVATE_LIMITED_COMPANY",
+       "certificate_of_incorporation_url": "https://cloudinary.url/to/certificate.pdf",
+       "ownership_status": "OWN_25_OR_MORE",
+       "relationship_to_company": "FOUNDER",
+       "date_of_birth": "1980-01-15",
+       "country_of_citizenship": "Nigeria",
+       "national_id_number": "12345678901",
+       "country_of_residence": "Nigeria",
+       "home_address": "456 Residential Street",
+       "applicant_state": "Lagos",
+       "applicant_local_government": "Ikeja",
+       "applicant_city": "Lagos",
+       "photo_id_url": "https://cloudinary.url/to/photo.jpg",
+       "has_ownership_25_percent": true,
+       "status": "PENDING",
+       "submitted_at": "2023-07-15T12:00:00Z",
+       "owners": [
+         {
+           "id": 1,
+           "ownership_percentage": 51,
+           "phone_number": "+2348087654321",
+           "date_of_birth": "1985-05-20",
+           "country_of_citizenship": "Nigeria",
+           "national_id_number": "12345678901",
+           "country_of_residence": "Nigeria",
+           "home_address": "789 Owner Street",
+           "state": "Lagos",
+           "relationship_to_company": "CO_FOUNDER",
+           "local_government": "Ikeja",
+           "city": "Lagos",
+           "photo_id_url": "https://cloudinary.url/to/owner-photo.jpg"
+         }
+       ]
+     }
+     ```
+   - Notes:
+     - The application will be set to PENDING status by default
+     - User's business_verification_status will be updated to PENDING
+     - The owners array is optional for additional business owners
+     - File uploads will be stored in Cloudinary and URLs will be returned in the response
+
+2. Get Own Business Verification Status
+   - Endpoint: /api/auth/business-verification/status/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get the current user's business verification status and details
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "user": 123,
+       "company_legal_name": "Example Company Ltd",
+       "industry": "Information Technology",
+       ...
+       (other fields)
+       ...
+       "status": "PENDING",
+       "submitted_at": "2023-07-15T12:00:00Z",
+       "processed_at": null,
+       "processed_by": null,
+       "rejection_reason": null,
+       "owners": [
+         {
+           "id": 1,
+           "business_verification": 1,
+           "ownership_percentage": 51,
+           ...
+           (other owner fields)
+           ...
+         }
+       ]
+     }
+     ```
+   - Response (404 Not Found):
+     ```
+     {
+       "detail": "No business verification application found."
+     }
+     ```
+   - Notes:
+     - This endpoint returns the most recent business verification application for the current user
+
+3. List All Business Verifications (Admin Only)
+   - Endpoint: /api/auth/business-verification/applications/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: List all business verification applications
+   - Query Parameters:
+     - search: Search by company_legal_name, user email or full name
+     - ordering: Order by submitted_at, processed_at, or status
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "user_email": "user@example.com",
+         "user_full_name": "John Doe",
+         "company_legal_name": "Example Company Ltd",
+         "status": "PENDING",
+         "submitted_at": "2023-07-15T12:00:00Z",
+         "processed_at": null,
+         "processed_by_email": null
+       },
+       ...
+     ]
+     ```
+   - Notes:
+     - This endpoint returns a list of all business verification applications
+     - Admin can use search and ordering for filtering
+
+4. Get Business Verification Details (Admin Only)
+   - Endpoint: /api/auth/business-verification/applications/{id}/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get detailed information about a specific business verification application
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "user": 123,
+       "user_email": "user@example.com",
+       "user_full_name": "John Doe",
+       "company_legal_name": "Example Company Ltd",
+       "industry": "Electronics and Gadget",
+       "company_address": "123 Business Avenue",
+       "state": "Lagos",
+       "local_government": "Ikeja",
+       "city": "Lagos",
+       "products_description": "We provide software development and IT consulting services",
+       "company_registration_number": "RC123456",
+       "incorporation_type": "PRIVATE_LIMITED_COMPANY",
+       "certificate_of_incorporation": "/business_verification/certificates/certificate.pdf",
+       "certificate_of_incorporation_url": "https://cloudinary.url/to/certificate.pdf",
+       "ownership_status": "OWN_25_OR_MORE",
+       "relationship_to_company": "FOUNDER",
+       "date_of_birth": "1980-01-15",
+       "country_of_citizenship": "Nigeria",
+       "national_id_number": "12345678901",
+       "country_of_residence": "Nigeria",
+       "home_address": "456 Residential Street",
+       "applicant_state": "Lagos",
+       "applicant_local_government": "Ikeja",
+       "applicant_city": "Lagos",
+       "photo_id": "/business_verification/photo_ids/photo.jpg",
+       "photo_id_url": "https://cloudinary.url/to/photo.jpg",
+       "has_ownership_25_percent": true,
+       "status": "PENDING",
+       "submitted_at": "2023-07-15T12:00:00Z",
+       "processed_at": null,
+       "processed_by_email": null,
+       "rejection_reason": null,
+       "owners": [
+         {
+           "id": 1,
+           "business_verification": 1,
+           "ownership_percentage": 51,
+           "phone_number": "+2348087654321",
+           "date_of_birth": "1985-05-20",
+           "country_of_citizenship": "Nigeria",
+           "national_id_number": "12345678901",
+           "country_of_residence": "Nigeria",
+           "home_address": "789 Owner Street",
+           "state": "Lagos",
+           "relationship_to_company": "CO_FOUNDER",
+           "local_government": "Ikeja",
+           "city": "Lagos",
+           "photo_id": "/business_verification/owner_ids/owner-photo.jpg",
+           "photo_id_url": "https://cloudinary.url/to/owner-photo.jpg"
+         }
+       ]
+     }
+     ```
+   - Notes:
+     - This endpoint returns all details of a specific business verification application
+     - File fields like certificate_of_incorporation and photo_id return the full URL
+     - All ownership details are included in the response
+
+5. Respond to Business Verification Application (Admin Only)
+   - Endpoint: /api/auth/business-verification/applications/{id}/respond/
+   - Method: PUT
+   - Authentication: Required (Admin only)
+   - Description: Approve or reject a business verification application
+   - Request Body:
+     ```
+     {
+       "status": "APPROVED"
+     }
+     ```
+     or
+     ```
+     {
+       "status": "REJECTED",
+       "rejection_reason": "Incomplete documentation provided."
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "status": "APPROVED",
+       "rejection_reason": null
+     }
+     ```
+     or
+     ```
+     {
+       "id": 1,
+       "status": "REJECTED",
+       "rejection_reason": "Incomplete documentation provided."
+     }
+     ```
+   - Notes:
+     - If status is set to APPROVED, the user's business_verification_status will be set to VERIFIED
+     - If status is set to REJECTED, the user's business_verification_status will be set to REJECTED
+     - A rejection_reason is required when rejecting an application
+
+6. List Users with Pending Business Verifications (Admin Only)
+   - Endpoint: /api/auth/admin/pending-business-verification-users/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: List users who have pending business verification applications
+   - Query Parameters:
+     - search: Search users by email, full name, company name, or atlas_id
+     - ordering: Order results by email, date_joined, or full_name
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "email": "user@example.com",
+         "atlas_id": "ATL123456",
+         "title": "MR",
+         "full_name": "John Doe",
+         "company_name": "Example Company Ltd",
+         "country": "NG",
+         "phone_number": "+2348012345678",
+         "business_type": "RETAILER",
+         "is_email_verified": true,
+         "is_active": true,
+         "date_joined": "2023-05-01T10:00:00Z",
+         "last_login": "2023-05-10T15:30:00Z",
+         "is_agent": false,
+         "is_agent_active": false,
+         "agent_approved_at": null,
+         "business_verification_status": "PENDING",
+         "business_verified_at": null,
+         "business_verification_details": {
+           "id": 1,
+           "company_legal_name": "Example Company Ltd",
+           "status": "PENDING",
+           "submitted_at": "2023-07-15T12:00:00Z",
+           "processed_at": null,
+           "rejection_reason": null
+         }
+       },
+       ...
+     ]
+     ```
+   - Notes:
+     - This endpoint returns users who have business verifications with status PENDING
+     - The business_verification_details field shows the latest verification application details
+
+=== Admin Portal Business Verification Dashboard APIs ===
+
+1. Business Verification Dashboard Overview
+   - Endpoint: /api/admin/business-verification/dashboard/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a summary of business verifications and statistics
+   - Response (200 OK):
+     ```
+     {
+       "total_verified_businesses": 25,
+       "total_pending_verifications": 10,
+       "verifications_this_month": 5,
+       "recently_verified": [
+         {
+           "id": 1,
+           "email": "user@example.com",
+           "atlas_id": "ATL123456",
+           "title": "MR",
+           "full_name": "John Doe",
+           "company_name": "Example Company Ltd",
+           "country": "NG",
+           "phone_number": "+2348012345678",
+           "business_type": "RETAILER",
+           "is_email_verified": true,
+           "is_active": true,
+           "date_joined": "2023-05-01T10:00:00Z",
+           "last_login": "2023-05-10T15:30:00Z",
+           "business_verification_status": "VERIFIED",
+           "business_verified_at": "2023-07-20T14:30:00Z",
+           "business_verification_details": {
+             "id": 1,
+             "company_legal_name": "Example Company Ltd",
+             "status": "APPROVED",
+             "submitted_at": "2023-07-15T12:00:00Z",
+             "processed_at": "2023-07-20T14:30:00Z",
+             "rejection_reason": null
+           }
+         },
+         ...
+       ]
+     }
+     ```
+   - Notes:
+     - This endpoint provides an overview of business verification statistics
+     - It includes a list of recently verified businesses
+
+2. Business Verification Dashboard Detail
+   - Endpoint: /api/admin/business-verification/dashboard/{user_id}/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get detailed information about a specific user's business verification
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "email": "user@example.com",
+       "atlas_id": "ATL123456",
+       "title": "MR",
+       "full_name": "John Doe",
+       "company_name": "Example Company Ltd",
+       "country": "NG",
+       "phone_number": "+2348012345678",
+       "business_type": "RETAILER",
+       "is_email_verified": true,
+       "is_active": true,
+       "date_joined": "2023-05-01T10:00:00Z",
+       "last_login": "2023-05-10T15:30:00Z",
+       "business_verification_status": "VERIFIED",
+       "business_verified_at": "2023-07-20T14:30:00Z",
+       "verification_history": [
+         {
+           "id": 1,
+           "user": 1,
+           "company_legal_name": "Example Company Ltd",
+           "industry": "Electronics and Gadget",
+           "company_address": "123 Business Avenue",
+           "state": "Lagos",
+           "local_government": "Ikeja",
+           "city": "Lagos",
+           "products_description": "We provide software development and IT consulting services",
+           "company_registration_number": "RC123456",
+           "incorporation_type": "PRIVATE_LIMITED_COMPANY",
+           "certificate_of_incorporation_url": "https://cloudinary.url/to/certificate.pdf",
+           "ownership_status": "OWN_25_OR_MORE",
+           "relationship_to_company": "FOUNDER",
+           "date_of_birth": "1980-01-15",
+           "country_of_citizenship": "Nigeria",
+           "national_id_number": "12345678901",
+           "country_of_residence": "Nigeria",
+           "home_address": "456 Residential Street",
+           "applicant_state": "Lagos",
+           "applicant_local_government": "Ikeja",
+           "applicant_city": "Lagos",
+           "photo_id_url": "https://cloudinary.url/to/photo.jpg",
+           "has_ownership_25_percent": true,
+           "status": "APPROVED",
+           "submitted_at": "2023-07-15T12:00:00Z",
+           "processed_at": "2023-07-20T14:30:00Z",
+           "processed_by_email": "admin@example.com",
+           "rejection_reason": null,
+           "owners": [
+             {
+               "id": 1,
+               "business_verification": 1,
+               "ownership_percentage": 51,
+               "phone_number": "+2348087654321",
+               "date_of_birth": "1985-05-20",
+               "country_of_citizenship": "Nigeria",
+               "national_id_number": "12345678901",
+               "country_of_residence": "Nigeria",
+               "home_address": "789 Owner Street",
+               "state": "Lagos",
+               "relationship_to_company": "CO_FOUNDER",
+               "local_government": "Ikeja",
+               "city": "Lagos",
+               "photo_id_url": "https://cloudinary.url/to/owner-photo.jpg"
+             }
+           ]
+         }
+       ]
+     }
+     ```
+   - Notes:
+     - This endpoint provides detailed information about a specific user's business verification
+     - It includes the complete history of business verification applications with all owner details
+     - All file upload fields include their respective URLs for viewing
+
+3. Business Verification Applications Dashboard
+   - Endpoint: /api/admin/business-verification/applications/dashboard/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a summary of business verification applications
+   - Response (200 OK):
+     ```
+     {
+       "total_verifications": 35,
+       "pending_verifications": 10,
+       "approved_verifications": 20,
+       "rejected_verifications": 5,
+       "recent_verifications": [
+         {
+           "id": 1,
+           "user_email": "user@example.com",
+           "user_full_name": "John Doe",
+           "company_legal_name": "Example Company Ltd",
+           "status": "PENDING",
+           "submitted_at": "2023-07-15T12:00:00Z",
+           "processed_at": null,
+           "processed_by_email": null
+         },
+         ...
+       ]
+     }
+     ```
+   - Notes:
+     - This endpoint provides an overview of business verification applications
+     - It includes counts by status and a list of recent applications

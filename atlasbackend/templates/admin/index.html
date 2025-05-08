@@ -4,11 +4,41 @@
 {% block extrastyle %}
 {{ block.super }}
 <style>
+/* Dashboard boxed layout overrides */
+body.dashboard #container {
+    width: 100%;
+    max-width: 100%;
+}
+
+body.dashboard .main {
+    width: 100%;
+    max-width: 100%;
+}
+
+body.dashboard #content {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 20px 40px;
+    box-sizing: border-box;
+}
+
+/* Container class for boxed layout */
+.container-boxed {
+    width: 100%;
+    max-width: 1200px; /* Adjust this value to your preference */
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 15px;
+    padding-right: 15px;
+    box-sizing: border-box;
+}
+
 .dashboard-charts {
     display: flex;
     flex-wrap: wrap;
     margin: -10px;
     margin-bottom: 20px;
+    width: 100%;
 }
 .chart-container {
     flex: 1 1 45%;
@@ -18,6 +48,7 @@
     border-radius: 4px;
     box-shadow: 0 1px 3px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.24);
     overflow: hidden;
+    width: 100%;
 }
 .chart-header {
     padding: 15px;
@@ -42,48 +73,80 @@
     }
 }
 </style>
+
+<!-- Ensure Charts.js is loaded and working -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    console.log('Index.html DOM loaded');
+    
+    // Create chart containers if they don't exist yet
+    setTimeout(function() {
+        console.log('Checking for chart elements in index.html');
+        
+        // If the dashboard-charts div exists but has no chart containers, create them
+        const dashboardContainer = document.getElementById('dashboard-charts');
+        if (dashboardContainer) {
+            console.log('Found dashboard container, checking for chart elements');
+            
+            // Check if chart elements already exist
+            const existingCharts = dashboardContainer.querySelectorAll('[data-chart]');
+            
+            // Only create new charts if no charts exist or all existing charts are invalid
+            if (existingCharts.length === 0) {
+                console.log('No chart elements found, creating them dynamically');
+                
+                // Create the chart containers
+                const chartTypes = [
+                    {id: 'user-registration-chart', type: 'user_registrations', title: 'User Registration Stats'},
+                    {id: 'agent-application-chart', type: 'agent_application_status', title: 'Agent Application Status'},
+                    {id: 'business-verification-chart', type: 'business_verification_status', title: 'Business Verification Status'}
+                ];
+                
+                // Create row for charts
+                const row = document.createElement('div');
+                row.className = 'row';
+                row.style.width = '100%';
+                dashboardContainer.appendChild(row);
+                
+                // Create each chart container
+                // Function to get real dashboard data from window object
+                function getDashboardData(type) {
+                    if (window.dashboardData && window.dashboardData[type]) {
+                        return window.dashboardData[type];
+                    }
+                    return null;
+                }
+                
+                // Clear any loading message or old content
+                dashboardContainer.innerHTML = '';
+                
+                // This will force a proper layout using initializeDashboardCharts
+                if (typeof initializeDashboardCharts === 'function') {
+                    initializeDashboardCharts();
+                } else if (typeof initializeCharts === 'function') {
+                    initializeCharts();
+                } else {
+                    console.error('Chart initialization functions not found');
+                }
+            } else {
+                console.log(`Found ${existingCharts.length} existing chart elements, skipping creation in index.html`);
+            }
+        } else {
+            console.error('Dashboard container not found in index.html');
+        }
+    }, 500);
+});
+</script>
 {% endblock %}
 
 {% block content %}
-<div id="content-main">
-    <h1 class="dashboard-title">Atlas Admin Dashboard</h1>
-    
-    <div class="dashboard-charts">
-        <div class="chart-container">
-            <div class="chart-header">
-                User Registration Stats
-            </div>
-            <div class="chart-body">
-                <canvas id="user-registration-chart"></canvas>
-            </div>
-        </div>
-        
-        <div class="chart-container">
-            <div class="chart-header">
-                Agent Application Activity
-            </div>
-            <div class="chart-body">
-                <canvas id="agent-application-chart"></canvas>
-            </div>
-        </div>
-        
-        <div class="chart-container">
-            <div class="chart-header">
-                User Types Distribution
-            </div>
-            <div class="chart-body">
-                <canvas id="user-types-chart"></canvas>
-            </div>
-        </div>
-        
-        <div class="chart-container">
-            <div class="chart-header">
-                Recent Activity
-            </div>
-            <div class="chart-body">
-                <canvas id="recent-activity-chart"></canvas>
-            </div>
-        </div>
+{{ block.super }}
+
+<!-- This content is added explicitly to ensure chart containers exist in index.html -->
+<div class="container-boxed">
+    <div class="mt-4 w-100">
+        <h2>Admin Dashboard</h2>
+        <p>Welcome to the Atlas admin dashboard. View real-time statistics and metrics from your database below.</p>
     </div>
 </div>
 {% endblock %} 

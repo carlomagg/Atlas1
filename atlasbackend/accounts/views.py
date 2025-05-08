@@ -28,9 +28,13 @@ from .serializers import (
     AgentApplicationResponseSerializer,
     AgentApplicationListSerializer,
     AdminUserSerializer,
-    DetailedAgentSerializer
+    DetailedAgentSerializer,
+    BusinessVerificationSerializer,
+    BusinessVerificationDetailSerializer,
+    BusinessVerificationListSerializer,
+    BusinessVerificationResponseSerializer
 )
-from .models import PreRegistration, AgentApplication
+from .models import PreRegistration, AgentApplication, BusinessVerification
 from django.db import models
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
 from rest_framework_simplejwt.exceptions import TokenError
@@ -873,3 +877,84 @@ class AgentDetailView(generics.RetrieveAPIView):
     def get_queryset(self):
         # Only return active agents
         return User.objects.filter(is_agent=True, is_agent_active=True)
+
+# Business Verification Views
+class BusinessVerificationSubmitView(generics.CreateAPIView):
+    """
+    API endpoint for users to submit a business verification application.
+    """
+    serializer_class = BusinessVerificationSerializer
+    permission_classes = [IsAuthenticated]
+    
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        return context
+
+class BusinessVerificationListView(generics.ListAPIView):
+    """
+    API endpoint for admins to list all business verification applications.
+    """
+    serializer_class = BusinessVerificationListSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['company_legal_name', 'user__email', 'user__full_name']
+    ordering_fields = ['submitted_at', 'processed_at', 'status']
+    
+    def get_queryset(self):
+        return BusinessVerification.objects.all().order_by('-submitted_at')
+
+class BusinessVerificationDetailView(generics.RetrieveAPIView):
+    """
+    API endpoint for admins to view details of a specific business verification application.
+    """
+    serializer_class = BusinessVerificationDetailSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    queryset = BusinessVerification.objects.all()
+
+class BusinessVerificationResponseView(generics.UpdateAPIView):
+    """
+    API endpoint for admins to approve or reject a business verification application.
+    """
+    serializer_class = BusinessVerificationResponseSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    queryset = BusinessVerification.objects.all()
+    
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        return context
+
+class UserBusinessVerificationDetailView(generics.RetrieveAPIView):
+    """
+    API endpoint for a user to view their own business verification status and details.
+    """
+    serializer_class = BusinessVerificationDetailSerializer
+    permission_classes = [IsAuthenticated]
+    
+    def get_object(self):
+        # Get the most recent business verification for the current user
+        return BusinessVerification.objects.filter(user=self.request.user).order_by('-submitted_at').first()
+    
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        if not instance:
+            return Response(
+                {"detail": "No business verification application found."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        serializer = self.get_serializer(instance)
+        return Response(serializer.data)
+
+class PendingBusinessVerificationUsersView(generics.ListAPIView):
+    """
+    API endpoint for admins to list users who have pending business verification applications.
+    """
+    serializer_class = AdminUserSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['email', 'full_name', 'company_name', 'atlas_id']
+    ordering_fields = ['email', 'date_joined', 'full_name']
+    
+    def get_queryset(self):
+        # Get users who have business verifications with status PENDING
+        user_ids = BusinessVerification.objects.filter(status='PENDING').values_list('user_id', flat=True)
+        return User.objects.filter(id__in=user_ids).distinct().order_by('-date_joined')

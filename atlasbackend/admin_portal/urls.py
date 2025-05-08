@@ -1,5 +1,6 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
+from django.views.generic import TemplateView
 from .views import (
     PermissionViewSet, 
     RoleViewSet, 
@@ -17,7 +18,12 @@ from .views import (
     LimitedUserManagementView,
     # Agent dashboard views
     AgentDashboardView,
-    AgentApplicationDashboardView
+    AgentApplicationDashboardView,
+    # Business verification dashboard views
+    BusinessVerificationDashboardView,
+    BusinessVerificationApplicationsDashboardView,
+    # Charts and graphs for admin
+    AdminChartDataView
 )
 
 # DRF router for viewsets
@@ -52,4 +58,12 @@ urlpatterns = [
     path('agents/dashboard/', AgentDashboardView.as_view(), name='agent-dashboard'),
     path('agents/dashboard/<int:user_id>/', AgentDashboardView.as_view(), name='agent-dashboard-detail'),
     path('agents/applications/dashboard/', AgentApplicationDashboardView.as_view(), name='agent-applications-dashboard'),
+    
+    # Business verification dashboard endpoints
+    path('business-verification/dashboard/', BusinessVerificationDashboardView.as_view(), name='business-verification-dashboard'),
+    path('business-verification/dashboard/<int:user_id>/', BusinessVerificationDashboardView.as_view(), name='business-verification-dashboard-detail'),
+    path('business-verification/applications/dashboard/', BusinessVerificationApplicationsDashboardView.as_view(), name='business-verification-applications-dashboard'),
+    
+    # Chart data endpoints
+    path('charts/', AdminChartDataView.as_view(), name='admin-charts'),
 ] 

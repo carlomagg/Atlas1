@@ -8,10 +8,10 @@ const userTypesData = {
         label: 'User Distribution',
         data: [65, 15, 12, 8],
         backgroundColor: [
-            'rgba(54, 162, 235, 0.5)',
-            'rgba(255, 99, 132, 0.5)',
-            'rgba(75, 192, 192, 0.5)',
-            'rgba(255, 159, 64, 0.5)'
+            'rgba(54, 162, 235, 0.8)',   // Brighter blue
+            'rgba(255, 99, 132, 0.8)',   // Brighter red
+            'rgba(75, 192, 192, 0.8)',   // Brighter teal
+            'rgba(255, 159, 64, 0.8)'    // Brighter orange
         ],
         borderColor: [
             'rgb(54, 162, 235)',
@@ -19,7 +19,9 @@ const userTypesData = {
             'rgb(75, 192, 192)',
             'rgb(255, 159, 64)'
         ],
-        borderWidth: 1
+        borderWidth: 2,
+        hoverOffset: 15,    // Increase offset on hover for better UX
+        hoverBorderWidth: 3 // Thicker border on hover
     }]
 };
 

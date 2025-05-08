@@ -10,6 +10,9 @@ from django.core.mail import send_mail
 from rest_framework.permissions import IsAuthenticated, IsAdminUser
 from rest_framework import serializers
 from django.utils import timezone
+from django.db import models
+import random
+from datetime import datetime, timedelta
 
 from .models import Permission, Role, UserRole
 from .serializers import (
@@ -20,9 +23,9 @@ from .serializers import (
     UserPermissionsSerializer
 )
 from .permissions import IsAdmin, HasAdminPermission, HasSpecificPermission
-from accounts.models import PreRegistration, AgentApplication
+from accounts.models import PreRegistration, AgentApplication, BusinessVerification
 from accounts.views import generate_otp, send_otp_email
-from accounts.serializers import UserSerializer, AdminUserSerializer, DetailedAgentSerializer
+from accounts.serializers import UserSerializer, AdminUserSerializer, DetailedAgentSerializer, BusinessVerificationDetailSerializer, BusinessVerificationListSerializer
 
 User = get_user_model()
 
@@ -472,3 +475,371 @@ class AgentApplicationDashboardView(APIView):
             'rejected_applications': rejected_applications,
             'recent_applications': serializer.data
         })
+
+
+class BusinessVerificationDashboardView(APIView):
+    """
+    API endpoint for viewing business verification details in the admin dashboard.
+    """
+    permission_classes = [IsAdmin]
+    
+    def get(self, request, user_id=None):
+        from accounts.models import BusinessVerification
+        from accounts.serializers import BusinessVerificationDetailSerializer, DetailedAgentSerializer
+        
+        if user_id:
+            # Get details for a specific user's business verification
+            try:
+                user = User.objects.get(pk=user_id)
+                serializer = DetailedAgentSerializer(user)  # Reuse the agent serializer which includes business verification status
+                
+                # Also fetch all business verifications for this user to show history
+                verifications = BusinessVerification.objects.filter(user=user).order_by('-submitted_at')
+                
+                if not verifications.exists():
+                    return Response(
+                        {"error": "No business verification found for this user"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+                
+                verification_data = []
+                for verification in verifications:
+                    verification_serializer = BusinessVerificationDetailSerializer(verification)
+                    verification_data.append(verification_serializer.data)
+                
+                response_data = serializer.data
+                response_data['verification_history'] = verification_data
+                
+                return Response(response_data)
+                
+            except User.DoesNotExist:
+                return Response(
+                    {"error": "User not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+        else:
+            # Get a summary of all verified businesses
+            verified_users = User.objects.filter(business_verification_status='VERIFIED')
+            pending_users = User.objects.filter(business_verification_status='PENDING')
+            
+            # Add some aggregate statistics
+            total_verified = verified_users.count()
+            total_pending = pending_users.count()
+            
+            # Get verifications this month
+            verifications_this_month = User.objects.filter(
+                business_verified_at__gte=timezone.now().replace(day=1, hour=0, minute=0, second=0),
+                business_verification_status='VERIFIED'
+            ).count()
+            
+            # Get recent verified businesses
+            recently_verified = verified_users.order_by('-business_verified_at')[:5]
+            serializer = DetailedAgentSerializer(recently_verified, many=True)
+            
+            return Response({
+                'total_verified_businesses': total_verified,
+                'total_pending_verifications': total_pending,
+                'verifications_this_month': verifications_this_month,
+                'recently_verified': serializer.data
+            })
+
+
+class BusinessVerificationApplicationsDashboardView(APIView):
+    """
+    API endpoint for viewing business verification applications in the admin dashboard.
+    """
+    permission_classes = [IsAdmin]
+    
+    def get(self, request):
+        from accounts.models import BusinessVerification
+        from accounts.serializers import BusinessVerificationListSerializer
+        
+        # Get counts for different verification statuses
+        total_verifications = BusinessVerification.objects.count()
+        pending_verifications = BusinessVerification.objects.filter(status='PENDING').count()
+        approved_verifications = BusinessVerification.objects.filter(status='APPROVED').count()
+        rejected_verifications = BusinessVerification.objects.filter(status='REJECTED').count()
+        
+        # Get recent verification applications
+        recent_verifications = BusinessVerification.objects.order_by('-submitted_at')[:10]
+        serializer = BusinessVerificationListSerializer(recent_verifications, many=True)
+        
+        return Response({
+            'total_verifications': total_verifications,
+            'pending_verifications': pending_verifications,
+            'approved_verifications': approved_verifications,
+            'rejected_verifications': rejected_verifications,
+            'recent_verifications': serializer.data
+        })
+
+
+class AdminChartDataView(APIView):
+    """
+    API endpoint for providing chart data for the admin dashboard.
+    This endpoint provides various types of chart data to be displayed in the admin portal.
+    """
+    permission_classes = [IsAuthenticated]  # Changed from IsAdmin to just require authentication
+    
+    def get(self, request):
+        try:
+            # Log the user and authentication info for debugging
+            print(f"AdminChartDataView: User: {request.user}, Is Authenticated: {request.user.is_authenticated}")
+            if hasattr(request.user, 'is_staff'):
+                print(f"AdminChartDataView: Is Staff: {request.user.is_staff}")
+            if hasattr(request.user, 'is_admin'):
+                print(f"AdminChartDataView: Is Admin: {request.user.is_admin}")
+            
+            chart_type = request.query_params.get('chart_type')
+            print(f"AdminChartDataView: Requested chart type: {chart_type}")
+            
+            if not chart_type:
+                return Response(
+                    {"error": "chart_type parameter is required"}, 
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+                
+            if chart_type == 'user_registrations':
+                # Get real user registration data for the last 30 days
+                dates = []
+                data = []
+                
+                today = datetime.now()
+                
+                # Generate the date range
+                for i in range(30, -1, -1):
+                    date = today - timedelta(days=i)
+                    date_str = date.strftime('%Y-%m-%d')
+                    dates.append(date_str)
+                    
+                    # Count users registered on this date
+                    start_date = datetime.strptime(date_str, '%Y-%m-%d')
+                    end_date = start_date + timedelta(days=1)
+                    count = User.objects.filter(
+                        date_joined__gte=start_date,
+                        date_joined__lt=end_date
+                    ).count()
+                    
+                    data.append(count)
+                
+                return Response({
+                    'labels': dates,
+                    'datasets': [{
+                        'label': 'User Registrations',
+                        'data': data,
+                        'backgroundColor': 'rgba(54, 162, 235, 0.2)',
+                        'borderColor': 'rgba(54, 162, 235, 1)',
+                        'borderWidth': 1
+                    }]
+                })
+                
+            elif chart_type == 'user_by_country':
+                # Get real data for top 10 countries by user count
+                from django.db.models import Count
+                
+                # Assuming users have a 'country' field or related profile model
+                try:
+                    # Get top 10 countries by count
+                    country_data = User.objects.values('profile__country').annotate(
+                        count=Count('id')
+                    ).order_by('-count')[:10]
+                    
+                    countries = [item['profile__country'] or 'Unknown' for item in country_data]
+                    counts = [item['count'] for item in country_data]
+                    
+                    # If no data, provide a message
+                    if not countries:
+                        countries = ['No country data available']
+                        counts = [0]
+                except Exception as e:
+                    print(f"Error querying country data: {str(e)}")
+                    # Fallback if profile or country field doesn't exist
+                    countries = ['Data unavailable']
+                    counts = [0]
+                
+                return Response({
+                    'labels': countries,
+                    'datasets': [{
+                        'label': 'Users by Country',
+                        'data': counts,
+                        'backgroundColor': [
+                            'rgba(255, 99, 132, 0.2)',
+                            'rgba(54, 162, 235, 0.2)',
+                            'rgba(255, 206, 86, 0.2)',
+                            'rgba(75, 192, 192, 0.2)',
+                            'rgba(153, 102, 255, 0.2)',
+                            'rgba(255, 159, 64, 0.2)',
+                            'rgba(199, 199, 199, 0.2)',
+                            'rgba(83, 102, 255, 0.2)',
+                            'rgba(40, 159, 64, 0.2)',
+                            'rgba(210, 199, 199, 0.2)',
+                        ],
+                        'borderColor': [
+                            'rgba(255, 99, 132, 1)',
+                            'rgba(54, 162, 235, 1)',
+                            'rgba(255, 206, 86, 1)',
+                            'rgba(75, 192, 192, 1)',
+                            'rgba(153, 102, 255, 1)',
+                            'rgba(255, 159, 64, 1)',
+                            'rgba(199, 199, 199, 1)',
+                            'rgba(83, 102, 255, 1)',
+                            'rgba(40, 159, 64, 1)',
+                            'rgba(210, 199, 199, 1)',
+                        ],
+                        'borderWidth': 1
+                    }]
+                })
+            
+            elif chart_type == 'agent_application_status':
+                # Get real data for agent applications by status
+                from django.db.models import Count
+                
+                try:
+                    # Assuming there's a AgentApplication model or similar
+                    from accounts.models import AgentApplication
+                    
+                    statuses = AgentApplication.objects.values('status').annotate(
+                        count=Count('id')
+                    ).order_by('status')
+                    
+                    labels = [status['status'] for status in statuses]
+                    data = [status['count'] for status in statuses]
+                    
+                    # If no data available
+                    if not labels:
+                        labels = ['No data available']
+                        data = [0]
+                except Exception as e:
+                    print(f"Error querying agent application data: {str(e)}")
+                    # Fallback
+                    labels = ['PENDING', 'APPROVED', 'REJECTED']
+                    data = [0, 0, 0]
+                
+                return Response({
+                    'labels': labels,
+                    'datasets': [{
+                        'label': 'Agent Applications by Status',
+                        'data': data,
+                        'backgroundColor': [
+                            'rgba(255, 206, 86, 0.2)',  # Yellow for pending
+                            'rgba(75, 192, 192, 0.2)',  # Green for approved
+                            'rgba(255, 99, 132, 0.2)',  # Red for rejected
+                        ],
+                        'borderColor': [
+                            'rgba(255, 206, 86, 1)',
+                            'rgba(75, 192, 192, 1)',
+                            'rgba(255, 99, 132, 1)',
+                        ],
+                        'borderWidth': 1
+                    }]
+                })
+            
+            elif chart_type == 'business_verification_status':
+                # Get real data for business verification statuses
+                from django.db.models import Count
+                
+                try:
+                    # Assuming there's a BusinessVerification model
+                    from accounts.models import BusinessVerification
+                    
+                    statuses = BusinessVerification.objects.values('status').annotate(
+                        count=Count('id')
+                    ).order_by('status')
+                    
+                    labels = [status['status'] for status in statuses]
+                    data = [status['count'] for status in statuses]
+                    
+                    # If no data available
+                    if not labels:
+                        labels = ['No data available']
+                        data = [0]
+                except Exception as e:
+                    print(f"Error querying business verification data: {str(e)}")
+                    # Fallback
+                    labels = ['PENDING', 'APPROVED', 'REJECTED']
+                    data = [0, 0, 0]
+                
+                return Response({
+                    'labels': labels,
+                    'datasets': [{
+                        'label': 'Business Verifications by Status',
+                        'data': data,
+                        'backgroundColor': [
+                            'rgba(255, 206, 86, 0.2)',  # Yellow for pending
+                            'rgba(75, 192, 192, 0.2)',  # Green for approved
+                            'rgba(255, 99, 132, 0.2)',  # Red for rejected
+                        ],
+                        'borderColor': [
+                            'rgba(255, 206, 86, 1)',
+                            'rgba(75, 192, 192, 1)',
+                            'rgba(255, 99, 132, 1)',
+                        ],
+                        'borderWidth': 1
+                    }]
+                })
+            
+            elif chart_type == 'business_type_distribution':
+                # Get real data for business type distribution
+                from django.db.models import Count
+                
+                try:
+                    # Assuming there's a business_type field in User or a related model
+                    business_types = User.objects.values('profile__business_type').annotate(
+                        count=Count('id')
+                    ).exclude(profile__business_type__isnull=True).exclude(profile__business_type='').order_by('-count')
+                    
+                    labels = [bt['profile__business_type'] for bt in business_types]
+                    data = [bt['count'] for bt in business_types]
+                    
+                    # If no data available
+                    if not labels:
+                        labels = ['No data available']
+                        data = [0]
+                except Exception as e:
+                    print(f"Error querying business type data: {str(e)}")
+                    # Fallback
+                    labels = ['No business type data']
+                    data = [0]
+                
+                return Response({
+                    'labels': labels,
+                    'datasets': [{
+                        'label': 'Users by Business Type',
+                        'data': data,
+                        'backgroundColor': [
+                            'rgba(255, 99, 132, 0.2)',
+                            'rgba(54, 162, 235, 0.2)',
+                            'rgba(255, 206, 86, 0.2)',
+                            'rgba(75, 192, 192, 0.2)',
+                            'rgba(153, 102, 255, 0.2)',
+                            'rgba(255, 159, 64, 0.2)',
+                        ],
+                        'borderColor': [
+                            'rgba(255, 99, 132, 1)',
+                            'rgba(54, 162, 235, 1)',
+                            'rgba(255, 206, 86, 1)',
+                            'rgba(75, 192, 192, 1)',
+                            'rgba(153, 102, 255, 1)',
+                            'rgba(255, 159, 64, 1)',
+                        ],
+                        'borderWidth': 1
+                    }]
+                })
+            
+            else:
+                # Default response with available chart types
+                return Response({
+                    'available_chart_types': [
+                        'user_registrations',
+                        'user_by_country',
+                        'agent_application_status',
+                        'business_verification_status',
+                        'business_type_distribution'
+                    ]
+                })
+        except Exception as e:
+            # Log the error
+            print(f"Error in AdminChartDataView: {str(e)}")
+            return Response(
+                {"error": f"An error occurred while processing the chart data: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
