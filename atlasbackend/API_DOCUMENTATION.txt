@@ -1,5 +1,15 @@
-ATLAS BACKEND API DOCUMENTATION
-===========================
+##################################################
+# ATLAS BACKEND API DOCUMENTATION
+##################################################
+
+## IMPORTANT NOTICE ABOUT MEDIA UPLOADS
+The unified ProductMedia system is now the preferred way to handle all image and video uploads. 
+The endpoints under `/products/{id}/media/` and `/media/` should be used for all new media uploads.
+
+The separate `/products/{id}/images/` and `/products/{id}/videos/` endpoints are deprecated and 
+will be removed in a future update. They are currently maintained for backward compatibility only.
+
+##################################################
 
 Base URL: http://localhost:8000/api/auth/
 
@@ -1282,3 +1292,1061 @@ Note: This performs a soft delete by setting is_active to false rather than actu
    - Notes:
      - This endpoint provides an overview of business verification applications
      - It includes counts by status and a list of recent applications
+
+=== User Profile APIs ===
+
+1. Get Current User Profile
+-----------------------
+Endpoint: /api/auth/profile/
+Method: GET
+Authentication: Required
+Response:
+{
+    "id": 1,
+    "email": "user1@example.com",
+    "atlas_id": "ATL12345XY",
+    "title": "MR",
+    "full_name": "John Doe",
+    "company_name": "Company A",
+    "country": "US",
+    "phone_number": "+12125552368",
+    "business_type": "RETAILER",
+    "is_email_verified": true,
+    "is_active": true,
+    "date_joined": "2023-05-01T10:00:00Z",
+    "last_login": "2023-05-10T15:30:00Z",
+    "is_agent": false,
+    "is_agent_active": false,
+    "agent_approved_at": null,
+    "business_verification_status": "UNVERIFIED",
+    "business_verified_at": null,
+    "profile_image": "/media/profile_images/user1.jpg",
+    "profile_image_url": "https://cloudinary.url/to/image.jpg",
+    "backup_email": "backup@example.com",
+    "alternative_email": null,
+    "department": "Sales",
+    "social_media_contact": "@johndoe",
+    "position": "Sales Manager"
+}
+
+2. Search Users by Atlas ID, Email, or Phone Number
+-----------------------
+Endpoint: /api/auth/users/search/
+Method: GET
+Authentication: Required
+Query Parameters:
+  - atlas_id: The exact Atlas ID to search for (e.g., ?atlas_id=ATL12345XY)
+  - email: The exact email to search for (e.g., ?email=user@example.com)
+  - phone_number: The exact phone number to search for (e.g., ?phone_number=+12125552368)
+  - search: General search term that matches against Atlas ID, email, or phone number (e.g., ?search=ATL12345)
+Description: This endpoint allows any authenticated user to search for other users.
+             It returns a limited set of user information appropriate for public viewing.
+
+Response (200 OK):
+[
+    {
+        "id": 5,
+        "atlas_id": "ATL12345XY",
+        "full_name": "John Smith",
+        "company_name": "ABC Corporation",
+        "country": "NG",
+        "business_type": "RETAILER",
+        "is_agent": true,
+        "is_agent_active": true,
+        "business_verification_status": "VERIFIED",
+        "profile_image_url": "https://cloudinary.url/to/image.jpg",
+        "phone_number": "+2348012345678",
+        "email": "john.smith@example.com",
+        "address": "123 Business Avenue, Lagos, Lagos, Ikeja"
+    }
+]
+
+Notes:
+  - Exact match parameters (atlas_id, email, phone_number) take precedence over general search
+  - When providing an exact parameter, typically only one result will be returned
+  - When using the search parameter, it will perform partial matches
+  - Only active users are included in search results
+  - The address field combines data from business verification or agent application
+  - This endpoint is accessible to all authenticated users, not just administrators
+
+3. Update User Profile
+-----------------
+Endpoint: /api/auth/profile/
+Method: PUT
+Authentication: Required
+Payload:
+{
+    "title": "MRS",
+    "full_name": "Jane Doe",
+    "company_name": "Company B",
+    "country": "UK",
+    "phone_number": "+442071234567",
+    "business_type": "MANUFACTURER",
+    "is_email_verified": true,
+    "is_active": true,
+    "profile_image": <file>  // Optional, file upload
+}
+
+Response:
+{
+    "id": 1,
+    "email": "user1@example.com",
+    "atlas_id": "ATL12345XY",
+    "title": "MRS",
+    "full_name": "Jane Doe",
+    "company_name": "Company B",
+    "country": "UK",
+    "phone_number": "+442071234567",
+    "business_type": "MANUFACTURER",
+    "is_email_verified": true,
+    "is_active": true,
+    "date_joined": "2023-05-01T10:00:00Z",
+    "last_login": "2023-05-10T15:30:00Z",
+    "is_agent": false,
+    "is_agent_active": false,
+    "agent_approved_at": null,
+    "business_verification_status": "UNVERIFIED",
+    "business_verified_at": null,
+    "profile_image": "/media/profile_images/user1.jpg",
+    "profile_image_url": "https://cloudinary.url/to/image.jpg",
+    "backup_email": "backup@example.com",
+    "alternative_email": null,
+    "department": "Sales",
+    "social_media_contact": "@johndoe",
+    "position": "Sales Manager"
+}
+
+Notes:
+  - The profile_image field is optional and can be updated with a new file upload
+  - The response includes the updated profile information
+
+===== PRODUCT APIS =====
+Base URL: http://localhost:8000/api/products/
+
+PRODUCT ENDPOINTS
+----------------
+
+1. List All Products
+------------------
+Endpoint: /products/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- search: Search by title, description, keywords
+- ordering: Order by title, created_at, view_count
+- category: Filter by category ID
+- seller: Filter by seller ID
+- is_featured: Filter featured products (true/false)
+- is_active: Filter active products (true/false)
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "title": "Industrial Drill",
+        "slug": "industrial-drill",
+        "product_type": "Power Tool",
+        "category": 5,
+        "category_info": {
+            "id": 5,
+            "name": "Industrial Machines",
+            "slug": "industrial-machines"
+        },
+        "seller": 2,
+        "seller_info": {
+        "id": 2,
+            "email": "vendor@example.com",
+            "full_name": "Vendor User",
+            "company_name": "Vendor Company",
+            "atlas_id": "ATLVE12345",
+            "profile_image": "profile_images/vendor.jpg"
+        },
+        "primary_image": "https://cloudinary.url/to/image.jpg",
+        "is_featured": true,
+        "average_rating": 4.5,
+        "view_count": 120,
+        "created_at": "2023-10-20T08:30:00Z"
+    },
+    ...
+]
+```
+
+2. Get Product Details
+-------------------
+Endpoint: /products/{id}/
+Method: GET
+Authentication: Required
+
+Response:
+```
+{
+    "id": 1,
+    "title": "Industrial Drill",
+    "slug": "industrial-drill",
+    "product_type": "Power Tool",
+    "keywords": "drill, industrial, power tool",
+    "article_model_no": "IDR-5000",
+    "category": 5,
+    "category_info": {
+            "id": 5,
+            "name": "Industrial Machines",
+            "slug": "industrial-machines"
+        },
+    "description": "High-power industrial drill suitable for heavy-duty applications...",
+    "specification": "Motor: 1200W, Speed: 3000RPM...",
+    "specifications": [
+        {
+            "id": 1,
+            "name": "Motor Power",
+            "value": "1200W",
+            "created_at": "2023-10-20T08:30:00Z"
+        },
+        {
+            "id": 2,
+            "name": "Speed",
+            "value": "3000RPM",
+            "created_at": "2023-10-20T08:30:00Z"
+        }
+    ],
+    "production_capacity": "10,000 units per month",
+    "packaging_delivery": "Standard cardboard box, worldwide shipping available",
+    "benefits": "Durable, high-performance, ergonomic design...",
+    "others": "Additional product information...",
+    "customer_feedback": "Customers have reported high satisfaction with this product...",
+    "questions_answers": "Q: Is this suitable for home use? A: No, this is designed for industrial applications only...",
+    "seller": 2,
+    "seller_info": {
+        "id": 2,
+        "email": "vendor@example.com",
+        "full_name": "Vendor User",
+        "company_name": "Vendor Company",
+        "atlas_id": "ATLVE12345",
+        "profile_image": "profile_images/vendor.jpg"
+    },
+    "images": [
+        {
+        "id": 1,
+            "image": "https://cloudinary.url/to/image1.jpg",
+            "is_primary": true,
+            "created_at": "2023-10-20T08:30:00Z"
+        },
+        {
+            "id": 2,
+            "image": "https://cloudinary.url/to/image2.jpg",
+            "is_primary": false,
+            "created_at": "2023-10-20T08:35:00Z"
+        }
+    ],
+    "videos": [
+        {
+            "id": 1,
+            "video": "https://cloudinary.url/to/video.mp4",
+            "title": "Product Demo",
+            "created_at": "2023-10-20T08:40:00Z"
+        }
+    ],
+    "media": [
+        {
+            "id": 1,
+            "file": "https://cloudinary.url/to/image1.jpg",
+            "media_type": "image",
+            "title": null,
+            "is_primary": true,
+            "created_at": "2023-10-20T08:30:00Z"
+        },
+        {
+            "id": 2,
+            "file": "https://cloudinary.url/to/video.mp4",
+            "media_type": "video",
+            "title": "Product Demo",
+            "is_primary": false,
+            "created_at": "2023-10-20T08:40:00Z"
+        }
+    ],
+    "brochures": [
+        {
+            "id": 1,
+            "file": "https://cloudinary.url/to/brochure.pdf",
+            "title": "Product Brochure",
+            "created_at": "2023-10-20T08:45:00Z"
+        }
+    ],
+    "reviews": [
+        {
+            "id": 1,
+            "rating": 5,
+            "comment": "Excellent product, very durable and powerful!",
+            "user": 3,
+            "user_info": {
+                "id": 3,
+                "email": "customer@example.com",
+                "full_name": "Customer User",
+                "company_name": "Customer Company",
+                "atlas_id": "ATLCU12345",
+                "profile_image": "profile_images/customer.jpg"
+            },
+            "created_at": "2023-10-25T14:30:00Z",
+            "updated_at": "2023-10-25T14:30:00Z"
+        }
+    ],
+    "related_products": [
+        {
+            "id": 2,
+            "title": "Industrial Drill Bits Set",
+            "slug": "industrial-drill-bits-set",
+            "product_type": "Accessories",
+            "category": 5,
+            "category_info": {
+                "id": 5,
+                "name": "Industrial Machines",
+                "slug": "industrial-machines"
+            },
+            "seller": 2,
+            "seller_info": {
+                "id": 2,
+                "email": "vendor@example.com",
+                "full_name": "Vendor User",
+                "company_name": "Vendor Company",
+                "atlas_id": "ATLVE12345",
+                "profile_image": "profile_images/vendor.jpg"
+            },
+            "primary_image": "https://cloudinary.url/to/image.jpg",
+            "is_featured": false,
+            "average_rating": 4.0,
+            "view_count": 80,
+            "created_at": "2023-10-20T09:30:00Z"
+        }
+    ],
+    "average_rating": 4.5,
+    "is_active": true,
+    "is_featured": true,
+    "view_count": 120,
+    "created_at": "2023-10-20T08:30:00Z",
+    "updated_at": "2023-10-25T16:45:00Z"
+}
+```
+
+3. Create Product
+--------------
+Endpoint: /products/
+Method: POST
+Authentication: Required
+Content-Type: application/json
+Payload:
+```
+{
+    "title": "New Product",
+    "product_type": "Electronic Device",
+    "keywords": "electronic, device, new",
+    "article_model_no": "NPD-1000",
+    "category": 2,
+    "description": "This is a new electronic device...",
+    "specification": "Technical specifications...",
+    "specifications": [
+        { "name": "Weight", "value": "500g" },
+        { "name": "Dimensions", "value": "10x5x2 cm" }
+    ],
+    "production_capacity": "5,000 units per month",
+    "packaging_delivery": "Eco-friendly packaging",
+    "benefits": "Lightweight, energy-efficient...",
+    "others": "Additional information...",
+    "customer_feedback": "",
+    "questions_answers": "",
+    "seller": 2,  // Optional for admins, auto-set for regular users
+    "is_active": true,
+    "is_featured": false
+}
+```
+
+Response:
+```
+{
+    "id": 10,
+    "title": "New Product",
+    ...
+    (Same fields as in Get Product Details)
+}
+```
+
+4. Update Product
+--------------
+Endpoint: /products/{id}/
+Method: PUT/PATCH
+Authentication: Required (Only product owner or admin)
+Content-Type: application/json
+Payload: Same fields as in Create Product (all fields optional for PATCH)
+
+Response: Same as Get Product Details with updated fields
+
+5. Delete Product
+--------------
+Endpoint: /products/{id}/
+Method: DELETE
+Authentication: Required (Only product owner or admin)
+
+Response: 204 No Content
+
+6. Get Featured Products
+---------------------
+Endpoint: /products/featured/
+Method: GET
+Authentication: Required
+Description: Get all featured and active products
+
+Response: List of products in the same format as List All Products
+
+7. Get My Products
+---------------
+Endpoint: /products/my_products/
+Method: GET
+Authentication: Required
+Description: Get all products owned by the current user
+
+Response: List of products in the same format as List All Products
+
+PRODUCT MEDIA MANAGEMENT (UNIFIED SYSTEM)
+----------------------------------------
+
+1. List Product Media
+------------------
+Endpoint: /products/{product_id}/media/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- media_type: Filter by media type ("image" or "video")
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "file": "https://cloudinary.url/to/image1.jpg",
+        "media_type": "image",
+        "title": null,
+        "is_primary": true,
+        "created_at": "2023-10-20T08:30:00Z"
+    },
+    {
+        "id": 2,
+        "file": "https://cloudinary.url/to/video.mp4",
+        "media_type": "video",
+        "title": "Product Demo",
+        "is_primary": false,
+        "created_at": "2023-10-20T08:40:00Z"
+    }
+]
+```
+
+2. Upload Media to Product
+-----------------------
+Endpoint: /products/{product_id}/media/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Content-Type: multipart/form-data
+Payload:
+```
+{
+    "file": <file>,  // Image or video file
+    "media_type": "image",  // "image" or "video"
+    "title": "Product Side View",  // Optional, more relevant for videos
+    "is_primary": false  // Optional, only applicable for images
+}
+```
+
+Response:
+```
+{
+    "id": 3,
+    "file": "https://cloudinary.url/to/image3.jpg",
+    "media_type": "image",
+    "title": "Product Side View",
+    "is_primary": false,
+    "created_at": "2023-10-26T10:15:00Z"
+}
+```
+
+3. Get Media Details
+-----------------
+Endpoint: /products/{product_id}/media/{id}/
+Method: GET
+Authentication: Required
+
+Response: Same as in the response for Upload Media to Product
+
+4. Delete Media
+------------
+Endpoint: /products/{product_id}/media/{id}/
+Method: DELETE
+Authentication: Required (Only product owner or admin)
+
+Response: 204 No Content
+
+5. Set Image as Primary
+--------------------
+Endpoint: /products/{product_id}/media/{id}/set_primary/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Description: Set an image as the primary image for the product. Only applicable for media of type "image".
+
+Response:
+```
+{
+    "detail": "Image set as primary."
+}
+```
+
+6. List All Media (Global)
+-----------------------
+Endpoint: /media/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- media_type: Filter by media type ("image" or "video")
+- user_id: Filter by user ID (seller)
+
+Response: Same format as List Product Media
+
+7. Get User Videos
+---------------
+Endpoint: /products/{product_id}/media/user_videos/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- user_id: Filter videos by user ID (default is current user)
+
+Response: List of video media items
+
+8. Get All User Videos
+-------------------
+Endpoint: /user-videos/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- user_id: Get videos for a specific user (default is current user)
+
+Response: List of video media items
+
+PRODUCT WITH MEDIA (ALL-IN-ONE CREATION)
+--------------------------------------
+
+1. Create Product with Media
+-------------------------
+Endpoint: /create-product-with-media/
+Method: POST
+Authentication: Required
+Content-Type: multipart/form-data
+Description: Create a product and upload all related media in a single request
+Payload:
+```
+{
+    "product_data": "{\"title\":\"Product with Media\",\"product_type\":\"Electronic Device\",\"category\":2,...}",  // JSON string with product data
+    "images": [<file1>, <file2>, ...],  // Multiple image files
+    "videos": [<file1>, <file2>, ...],  // Multiple video files
+    "video_titles": ["Demo Video", "How-to Guide", ...],  // Optional titles for videos
+    "brochures": [<file1>, <file2>, ...],  // Multiple brochure files
+    "brochure_titles": ["Product Brochure", "Technical Specs", ...]  // Optional titles for brochures
+}
+```
+
+Response: Full product details including all uploaded media, in the same format as Get Product Details
+
+PRODUCT REVIEWS
+-------------
+
+1. List Product Reviews
+--------------------
+Endpoint: /products/{product_id}/reviews/
+Method: GET
+Authentication: Required
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "rating": 5,
+        "comment": "Excellent product, very durable and powerful!",
+        "user": 3,
+        "user_info": {
+            "id": 3,
+            "email": "customer@example.com",
+            "full_name": "Customer User",
+            "company_name": "Customer Company",
+            "atlas_id": "ATLCU12345",
+            "profile_image": "profile_images/customer.jpg"
+        },
+        "created_at": "2023-10-25T14:30:00Z",
+        "updated_at": "2023-10-25T14:30:00Z"
+    },
+    ...
+]
+```
+
+2. Add Review to Product
+---------------------
+Endpoint: /products/{product_id}/reviews/
+Method: POST
+Authentication: Required
+Content-Type: application/json
+Payload:
+```
+{
+    "rating": 4,
+    "comment": "Good product, meets all my requirements."
+}
+```
+
+Response:
+```
+{
+    "id": 2,
+    "rating": 4,
+    "comment": "Good product, meets all my requirements.",
+    "user": 3,
+    "user_info": {
+        "id": 3,
+        "email": "customer@example.com",
+        "full_name": "Customer User",
+        "company_name": "Customer Company",
+        "atlas_id": "ATLCU12345",
+        "profile_image": "profile_images/customer.jpg"
+    },
+    "created_at": "2023-10-26T11:30:00Z",
+    "updated_at": "2023-10-26T11:30:00Z"
+}
+```
+
+3. Get Review Details
+------------------
+Endpoint: /products/{product_id}/reviews/{id}/
+Method: GET
+Authentication: Required
+
+Response: Same as in the response for Add Review to Product
+
+4. Update Review
+-------------
+Endpoint: /products/{product_id}/reviews/{id}/
+Method: PUT/PATCH
+Authentication: Required (Only review owner or admin)
+Content-Type: application/json
+Payload:
+```
+{
+    "rating": 5,
+    "comment": "Updated review: This product exceeded my expectations after extended use!"
+}
+```
+
+Response: Updated review details
+
+5. Delete Review
+-------------
+Endpoint: /products/{product_id}/reviews/{id}/
+Method: DELETE
+Authentication: Required (Only review owner or admin)
+
+Response: 204 No Content
+
+RELATED PRODUCTS
+--------------
+
+1. List Related Products
+---------------------
+Endpoint: /products/{product_id}/related/
+Method: GET
+Authentication: Required
+Description: Get a list of products related to the specified product
+
+Response: List of related products in the same format as List All Products
+
+2. Add Related Product
+-------------------
+Endpoint: /products/{product_id}/related/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Content-Type: application/json
+Payload:
+```
+{
+    "related_product_id": 2
+}
+```
+
+Response:
+```
+{
+    "detail": "Related product added."
+}
+```
+
+3. Remove Related Product
+----------------------
+Endpoint: /products/{product_id}/related/{related_id}/
+Method: DELETE
+Authentication: Required (Only product owner or admin)
+Description: Remove the relationship between the product and the specified related product
+
+Response:
+```
+{
+    "detail": "Related product removed."
+}
+```
+
+PRODUCT BROCHURES
+---------------
+
+1. List Product Brochures
+----------------------
+Endpoint: /products/{product_id}/brochures/
+Method: GET
+Authentication: Required
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "file": "https://cloudinary.url/to/brochure.pdf",
+        "title": "Product Brochure",
+        "created_at": "2023-10-20T08:45:00Z"
+    },
+    ...
+]
+```
+
+2. Upload Brochure to Product
+--------------------------
+Endpoint: /products/{product_id}/brochures/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Content-Type: multipart/form-data
+Payload:
+```
+{
+    "file": <file>,  // PDF or document file
+    "title": "Technical Specifications"  // Optional
+}
+```
+
+Response:
+```
+{
+    "id": 2,
+    "file": "https://cloudinary.url/to/specs.pdf",
+    "title": "Technical Specifications",
+    "created_at": "2023-10-26T12:45:00Z"
+}
+```
+
+3. Get Brochure Details
+--------------------
+Endpoint: /products/{product_id}/brochures/{id}/
+Method: GET
+Authentication: Required
+
+Response: Same as in the response for Upload Brochure to Product
+
+4. Delete Brochure
+---------------
+Endpoint: /products/{product_id}/brochures/{id}/
+Method: DELETE
+Authentication: Required (Only product owner or admin)
+
+Response: 204 No Content
+
+LEGACY MEDIA ENDPOINTS (DEPRECATED)
+---------------------------------
+
+NOTE: These endpoints are maintained for backward compatibility only and will be removed in a future release. Please use the unified ProductMedia endpoints instead.
+
+1. List Product Images
+-------------------
+Endpoint: /products/{product_id}/images/
+Method: GET
+Authentication: Required
+
+2. Upload Image to Product
+-----------------------
+Endpoint: /products/{product_id}/images/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Content-Type: multipart/form-data
+Payload:
+```
+{
+    "image": <file>,
+    "is_primary": false  // Optional
+}
+```
+
+3. Set Image as Primary
+--------------------
+Endpoint: /products/{product_id}/images/{id}/set_primary/
+Method: POST
+Authentication: Required (Only product owner or admin)
+
+4. List Product Videos
+-------------------
+Endpoint: /products/{product_id}/videos/
+Method: GET
+Authentication: Required
+
+5. Upload Video to Product
+-----------------------
+Endpoint: /products/{product_id}/videos/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Content-Type: multipart/form-data
+Payload:
+```
+{
+    "video": <file>,
+    "title": "Product Demo"  // Optional
+}
+```
+
+===== PRODUCT CATEGORY API =====
+Base URL: http://localhost:8000/api/products/
+
+CATEGORY ENDPOINTS
+-----------------
+
+1. List All Categories
+---------------------
+Endpoint: /categories/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- search: Search by name or description
+- ordering: Order by name, created_at
+- parent: Filter by parent category ID (use null to get only root categories)
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "name": "Machines",
+        "slug": "machines"
+    },
+    {
+        "id": 2,
+        "name": "Electronics",
+        "slug": "electronics"
+    }
+    ...
+]
+```
+
+2. Get Category Details
+----------------------
+Endpoint: /categories/{id}/
+Method: GET
+Authentication: Required
+
+Response:
+```
+{
+    "id": 1,
+    "name": "Machines",
+    "description": "All industrial and home machines",
+    "slug": "machines",
+    "parent": null,
+    "parent_info": null,
+    "children": [
+        {
+            "id": 5,
+            "name": "Industrial Machines",
+            "slug": "industrial-machines"
+        },
+        {
+            "id": 6,
+            "name": "Home Appliances",
+            "slug": "home-appliances"
+        }
+    ],
+    "created_by": 1,
+    "created_by_info": {
+        "id": 1,
+        "email": "admin@example.com",
+        "full_name": "Admin User",
+        "company_name": "Atlas Inc",
+        "atlas_id": "ATLSD12345",
+        "profile_image": "profile_images/admin.jpg"
+    },
+    "created_at": "2023-10-20T08:30:00Z",
+    "updated_at": "2023-10-20T08:30:00Z"
+}
+```
+
+3. Get Root Categories (Top Level Categories)
+-------------------------------------------
+Endpoint: /categories/root_categories/
+Method: GET
+Authentication: Required
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "name": "Machines",
+        "slug": "machines"
+    },
+    {
+        "id": 2,
+        "name": "Electronics",
+        "slug": "electronics"
+    }
+    ...
+]
+```
+
+4. Get Subcategories (Children of a Category)
+-------------------------------------------
+Endpoint: /categories/{id}/subcategories/
+Method: GET
+Authentication: Required
+
+Response:
+```
+[
+    {
+        "id": 5,
+        "name": "Industrial Machines",
+        "slug": "industrial-machines"
+    },
+    {
+        "id": 6,
+        "name": "Home Appliances",
+        "slug": "home-appliances"
+    }
+    ...
+]
+```
+
+5. Get Ancestors (Parent Hierarchy) of a Category
+-----------------------------------------------
+Endpoint: /categories/{id}/ancestors/
+Method: GET
+Authentication: Required
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "name": "Machines",
+        "slug": "machines"
+    },
+    {
+        "id": 5,
+        "name": "Industrial Machines",
+        "slug": "industrial-machines"
+    }
+]
+```
+
+6. Create New Category (Admin Only)
+---------------------------------
+Endpoint: /categories/
+Method: POST
+Authentication: Required (Admin only)
+Payload:
+```
+{
+    "name": "Drilling Machines",
+    "description": "Industrial drilling machines for manufacturing",
+    "parent": 5
+}
+```
+
+Response:
+```
+{
+    "id": 10,
+    "name": "Drilling Machines",
+    "description": "Industrial drilling machines for manufacturing",
+    "slug": "drilling-machines",
+    "parent": 5,
+    "parent_info": {
+        "id": 5,
+        "name": "Industrial Machines",
+        "slug": "industrial-machines"
+    },
+    "children": [],
+    "created_by": 1,
+    "created_by_info": {
+        "id": 1,
+        "email": "admin@example.com",
+        "full_name": "Admin User",
+        "company_name": "Atlas Inc",
+        "atlas_id": "ATLSD12345",
+        "profile_image": "profile_images/admin.jpg"
+    },
+    "created_at": "2023-10-20T15:45:00Z",
+    "updated_at": "2023-10-20T15:45:00Z"
+}
+```
+
+7. Update Category (Admin Only)
+-----------------------------
+Endpoint: /categories/{id}/
+Method: PUT/PATCH
+Authentication: Required (Admin only)
+Payload:
+```
+{
+    "name": "Drilling Equipment",
+    "description": "Updated description for drilling equipment",
+    "parent": 5
+}
+```
+
+Response:
+```
+{
+    "id": 10,
+    "name": "Drilling Equipment",
+    "description": "Updated description for drilling equipment",
+    "slug": "drilling-equipment",
+    "parent": 5,
+    "parent_info": {
+        "id": 5,
+        "name": "Industrial Machines",
+        "slug": "industrial-machines"
+    },
+    "children": [],
+    "created_by": 1,
+    "created_by_info": {
+        "id": 1,
+        "email": "admin@example.com",
+        "full_name": "Admin User",
+        "company_name": "Atlas Inc",
+        "atlas_id": "ATLSD12345",
+        "profile_image": "profile_images/admin.jpg"
+    },
+    "created_at": "2023-10-20T15:45:00Z",
+    "updated_at": "2023-10-20T16:20:00Z"
+}
+```
+
+8. Delete Category (Admin Only)
+-----------------------------
+Endpoint: /categories/{id}/
+Method: DELETE
+Authentication: Required (Admin only)
+
+Response:
+204 No Content
+
+Notes:
+- Only admin users can create, update, or delete categories
+- Regular users (vendors) can only view categories
+- Categories support hierarchical relationships with parent-child structure
+- When creating a mega menu in the frontend, use the root_categories endpoint to get top-level categories
+- For each top-level category, you can use the subcategories endpoint to get its children
+- This hierarchy can be used to create a multi-level nested category tree/menu

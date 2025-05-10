@@ -32,7 +32,8 @@ from .serializers import (
     BusinessVerificationSerializer,
     BusinessVerificationDetailSerializer,
     BusinessVerificationListSerializer,
-    BusinessVerificationResponseSerializer
+    BusinessVerificationResponseSerializer,
+    PublicUserSerializer
 )
 from .models import PreRegistration, AgentApplication, BusinessVerification
 from django.db import models
@@ -392,6 +393,58 @@ class UserListCreateView(generics.ListAPIView):
         
         return queryset
 
+class UserByAtlasIDView(generics.RetrieveAPIView):
+    """
+    API endpoint for retrieving a user by their Atlas ID.
+    Only accessible by admin users.
+    """
+    serializer_class = AdminUserSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    lookup_field = 'atlas_id'
+    lookup_url_kwarg = 'atlas_id'
+    
+    def get_queryset(self):
+        return User.objects.all()
+
+class PublicUserSearchView(generics.ListAPIView):
+    """
+    API endpoint for public user search by Atlas ID, email, or phone number.
+    Allows any authenticated user to search for other users.
+    This provides limited user information appropriate for public view.
+    """
+    serializer_class = PublicUserSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [filters.SearchFilter]
+    search_fields = ['atlas_id', 'email', 'phone_number']
+    
+    def get_queryset(self):
+        """
+        Return active users only, filtered by search parameters.
+        If an exact Atlas ID is provided, prioritize that exact match.
+        Also allows searching by phone number or email.
+        """
+        queryset = User.objects.filter(is_active=True).order_by('-date_joined')
+        
+        # Check for exact matches on any of our key fields
+        atlas_id = self.request.query_params.get('atlas_id', None)
+        email = self.request.query_params.get('email', None)
+        phone_number = self.request.query_params.get('phone_number', None)
+        
+        # If we have an exact Atlas ID, just do a direct filter - highest priority
+        if atlas_id:
+            return queryset.filter(atlas_id=atlas_id)
+            
+        # If we have an exact email, filter by that - second priority
+        if email:
+            return queryset.filter(email=email)
+            
+        # If we have an exact phone number, filter by that - third priority
+        if phone_number:
+            return queryset.filter(phone_number=phone_number)
+            
+        # Otherwise let the search filter do its work with partial matches
+        return queryset
+
 class UserDetailView(generics.RetrieveUpdateAPIView):
     """
     API endpoint for retrieving and updating a user's profile.
@@ -413,19 +466,6 @@ class UserDetailView(generics.RetrieveUpdateAPIView):
         self.check_object_permissions(self.request, user)
         
         return user
-
-class UserByAtlasIDView(generics.RetrieveAPIView):
-    """
-    API endpoint for retrieving a user by their Atlas ID.
-    Only accessible by admin users.
-    """
-    serializer_class = AdminUserSerializer
-    permission_classes = [IsAuthenticated, IsAdminUser]
-    lookup_field = 'atlas_id'
-    lookup_url_kwarg = 'atlas_id'
-    
-    def get_queryset(self):
-        return User.objects.all()
 
 class CleanupPreRegistrationsView(APIView):
     """

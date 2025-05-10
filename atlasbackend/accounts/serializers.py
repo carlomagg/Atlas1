@@ -124,16 +124,20 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
     Used for listing users, retrieving user details, and updating users.
     """
     phone_number = PhoneNumberField()
+    profile_image_url = serializers.SerializerMethodField(read_only=True)
     
     class Meta:
         model = User
         fields = ('id', 'email', 'atlas_id', 'title', 'full_name', 'company_name', 
                   'country', 'phone_number', 'business_type', 'is_email_verified',
                   'is_active', 'date_joined', 'last_login', 'is_agent', 'is_agent_active',
-                  'agent_approved_at', 'business_verification_status', 'business_verified_at')
+                  'agent_approved_at', 'business_verification_status', 'business_verified_at',
+                  'profile_image', 'profile_image_url', 'backup_email', 'alternative_email', 
+                  'department', 'social_media_contact', 'position')
         read_only_fields = ('id', 'email', 'atlas_id', 'date_joined', 'last_login',
                            'is_agent', 'is_agent_active', 'agent_approved_at',
-                           'business_verification_status', 'business_verified_at')
+                           'business_verification_status', 'business_verified_at',
+                           'profile_image_url')
     
     def validate(self, attrs):
         # Validate that phone number country code matches the selected country
@@ -173,6 +177,69 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
         instance.is_active = validated_data.get('is_active', instance.is_active)
         instance.save()
         return instance 
+
+    def get_profile_image_url(self, obj):
+        if obj.profile_image:
+            return obj.profile_image.url
+        return None
+
+class PublicUserSerializer(CountryFieldMixin, serializers.ModelSerializer):
+    """
+    Serializer for public-facing user information.
+    Used for user-to-user lookups and displaying limited user information.
+    Only exposes non-sensitive fields that are appropriate for other users to see.
+    """
+    profile_image_url = serializers.SerializerMethodField(read_only=True)
+    phone_number = PhoneNumberField(read_only=True)
+    email = serializers.EmailField(read_only=True)
+    address = serializers.SerializerMethodField(read_only=True)
+    
+    class Meta:
+        model = User
+        fields = ('id', 'atlas_id', 'full_name', 'company_name', 'country', 
+                 'business_type', 'is_agent', 'is_agent_active', 
+                 'business_verification_status', 'profile_image_url',
+                 'phone_number', 'email', 'address')
+        read_only_fields = fields  # All fields are read-only for public access
+    
+    def get_profile_image_url(self, obj):
+        if obj.profile_image:
+            return obj.profile_image.url
+        return None
+    
+    def get_address(self, obj):
+        """
+        Get address from business verification if available, or from agent application.
+        Returns the most relevant address for the user.
+        """
+        # First try to get address from business verification
+        latest_verification = obj.business_verifications.order_by('-submitted_at').first()
+        if latest_verification:
+            # Format: Company Address, City, State, Local Government
+            company_address = latest_verification.company_address
+            city = latest_verification.city
+            state = latest_verification.state
+            local_govt = latest_verification.local_government
+            return f"{company_address}, {city}, {state}, {local_govt}"
+        
+        # If no business verification, try agent application
+        if obj.is_agent:
+            latest_agent_app = obj.agent_applications.filter(status='APPROVED').order_by('-processed_at').first()
+            if latest_agent_app:
+                return latest_agent_app.address
+        
+        # If nothing available, return empty string
+        return ""
+
+class UpdateUserSerializer(UserSerializer):
+    """
+    Serializer for updating user profile information.
+    """
+    class Meta(UserSerializer.Meta):
+        fields = ('title', 'full_name', 'company_name', 'country', 'phone_number', 
+                 'business_type', 'profile_image', 'backup_email', 'alternative_email',
+                 'department', 'social_media_contact', 'position')
+        read_only_fields = ()
 
 class PreRegistrationSerializer(serializers.ModelSerializer):
     """

@@ -65,6 +65,14 @@ class User(AbstractUser):
     business_verified_at = models.DateTimeField(null=True, blank=True)
     business_verified_by = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='verified_businesses')
 
+    # Additional optional profile fields
+    profile_image = models.ImageField(upload_to='profile_images/', null=True, blank=True, storage=RawMediaCloudinaryStorage())
+    backup_email = models.EmailField(null=True, blank=True)
+    alternative_email = models.EmailField(null=True, blank=True)
+    department = models.CharField(max_length=100, null=True, blank=True)
+    social_media_contact = models.TextField(null=True, blank=True)
+    position = models.CharField(max_length=100, null=True, blank=True)
+
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['username', 'full_name']
 

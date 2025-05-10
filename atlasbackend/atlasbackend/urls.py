@@ -28,6 +28,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/auth/', include('accounts.urls')),
     path('api/admin/', include('admin_portal.urls')),
+    path('api/products/', include('products.urls')),
 ]
 
 # Serve media files in development mode

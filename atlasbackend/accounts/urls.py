@@ -16,6 +16,7 @@ from .views import (
     UserUpdateView,
     UserDeleteView,
     UserByAtlasIDView,
+    PublicUserSearchView,
     CleanupPreRegistrationsView,
     AgentApplicationSubmitView,
     AgentApplicationListView,
@@ -52,6 +53,9 @@ urlpatterns = [
     
     # User profile management
     path('profile/', UserDetailView.as_view(), name='user-profile'),
+    
+    # Public user search by Atlas ID
+    path('users/search/', PublicUserSearchView.as_view(), name='public-user-search'),
     
     # Admin user management
     path('users/', UserListView.as_view(), name='user-list'),

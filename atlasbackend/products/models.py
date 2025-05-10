@@ -1,0 +1,262 @@
+from django.db import models
+from django.conf import settings
+from cloudinary_storage.storage import RawMediaCloudinaryStorage
+from django.utils.text import slugify
+import uuid
+
+class CategoryGroup(models.Model):
+    """
+    Model for grouping categories under logical collections
+    (e.g., "Trending Products", "Industries", "Home Use")
+    """
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True, null=True)
+    slug = models.SlugField(max_length=120, unique=True, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='created_category_groups')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = 'Category Group'
+        verbose_name_plural = 'Category Groups'
+        ordering = ['name']
+        
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = slugify(self.name)
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return self.name
+
+class Category(models.Model):
+    """
+    Model for product categories with hierarchical structure (parent-child)
+    """
+    name = models.CharField(max_length=100, unique=True)
+    description = models.TextField(blank=True, null=True)
+    parent = models.ForeignKey('self', on_delete=models.CASCADE, blank=True, null=True, related_name='children')
+    group = models.ForeignKey(CategoryGroup, on_delete=models.SET_NULL, blank=True, null=True, related_name='categories')
+    slug = models.SlugField(max_length=120, unique=True, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='created_categories')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = 'Category'
+        verbose_name_plural = 'Categories'
+        ordering = ['name']
+        
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = slugify(self.name)
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        if self.parent:
+            return f"{self.parent.name} > {self.name}"
+        return self.name
+    
+    def get_all_children(self, include_self=True):
+        """Return all child categories recursively"""
+        children = []
+        if include_self:
+            children.append(self)
+        for child in self.children.all():
+            _children = child.get_all_children(include_self=True)
+            if _children:
+                children.extend(_children)
+        return children
+    
+    def get_ancestors(self, include_self=True):
+        """Return all parent categories recursively"""
+        ancestors = []
+        if include_self:
+            ancestors.append(self)
+        if self.parent:
+            ancestors.extend(self.parent.get_ancestors(include_self=True))
+        return ancestors
+
+def product_image_path(instance, filename):
+    """Generate path for product images"""
+    return f'products/{instance.product.id}/{uuid.uuid4()}/{filename}'
+
+class ProductImage(models.Model):
+    """
+    Model for storing product images
+    """
+    product = models.ForeignKey('Product', on_delete=models.CASCADE, related_name='images')
+    image = models.ImageField(upload_to=product_image_path, storage=RawMediaCloudinaryStorage())
+    is_primary = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-is_primary', '-created_at']
+        
+    def __str__(self):
+        return f"Image for {self.product.title}"
+
+def product_video_path(instance, filename):
+    """Generate path for product videos"""
+    return f'products/{instance.product.id}/videos/{uuid.uuid4()}/{filename}'
+
+class ProductVideo(models.Model):
+    """
+    Model for storing product videos
+    """
+    product = models.ForeignKey('Product', on_delete=models.CASCADE, related_name='videos')
+    video = models.FileField(upload_to=product_video_path, storage=RawMediaCloudinaryStorage())
+    title = models.CharField(max_length=100, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        
+    def __str__(self):
+        return f"Video for {self.product.title}"
+
+def product_brochure_path(instance, filename):
+    """Generate path for product brochures"""
+    return f'products/{instance.product.id}/brochures/{uuid.uuid4()}/{filename}'
+
+class ProductBrochure(models.Model):
+    """
+    Model for storing product brochures
+    """
+    product = models.ForeignKey('Product', on_delete=models.CASCADE, related_name='brochures')
+    file = models.FileField(upload_to=product_brochure_path, storage=RawMediaCloudinaryStorage())
+    title = models.CharField(max_length=100, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        
+    def __str__(self):
+        return f"Brochure for {self.product.title}"
+
+class ProductSpecification(models.Model):
+    """
+    Model for storing product specifications as key-value pairs
+    """
+    product = models.ForeignKey('Product', on_delete=models.CASCADE, related_name='specifications')
+    name = models.CharField(max_length=255)
+    value = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['created_at']
+        
+    def __str__(self):
+        return f"{self.name}: {self.value} for {self.product.title}"
+
+class Product(models.Model):
+    """
+    Main product model with all details from the form
+    """
+    # Basic info
+    title = models.CharField(max_length=255)
+    slug = models.SlugField(max_length=280, unique=True, blank=True)
+    product_type = models.CharField(max_length=100)
+    keywords = models.CharField(max_length=255, blank=True, null=True, help_text="Comma separated keywords")
+    article_model_no = models.CharField(max_length=100, blank=True, null=True)
+    
+    # Categorization
+    category = models.ForeignKey(Category, on_delete=models.CASCADE, related_name='products')
+    
+    # Rich text fields (in order of appearance on the form)
+    description = models.TextField(blank=True, null=True, verbose_name="Product Description")
+    specification = models.TextField(blank=True, null=True, verbose_name="Product Specification")
+    production_capacity = models.TextField(blank=True, null=True, verbose_name="Production Capacity")
+    packaging_delivery = models.TextField(blank=True, null=True, verbose_name="Packaging & Delivery")
+    benefits = models.TextField(blank=True, null=True, verbose_name="Benefits of Product")
+    others = models.TextField(blank=True, null=True, verbose_name="Others")
+    customer_feedback = models.TextField(blank=True, null=True, verbose_name="Customer Feedback")
+    questions_answers = models.TextField(blank=True, null=True, verbose_name="Questions and Answers")
+    
+    # Relations
+    seller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='products')
+    related_products = models.ManyToManyField('self', blank=True, symmetrical=False, related_name='related_to')
+    
+    # Meta data
+    is_active = models.BooleanField(default=True)
+    is_featured = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    view_count = models.PositiveIntegerField(default=0)
+    
+    class Meta:
+        ordering = ['-created_at']
+        
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = slugify(self.title)
+            
+        # Ensure slug uniqueness
+        if Product.objects.filter(slug=self.slug).exclude(id=self.id).exists():
+            self.slug = f"{self.slug}-{uuid.uuid4().hex[:8]}"
+            
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return self.title
+
+class ProductReview(models.Model):
+    """
+    Model for product reviews
+    """
+    RATING_CHOICES = [
+        (1, '1 - Poor'),
+        (2, '2 - Fair'),
+        (3, '3 - Good'),
+        (4, '4 - Very Good'),
+        (5, '5 - Excellent'),
+    ]
+    
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='reviews')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='product_reviews')
+    rating = models.PositiveSmallIntegerField(choices=RATING_CHOICES)
+    comment = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        # Ensure a user can only review a product once
+        unique_together = ('product', 'user')
+        
+    def __str__(self):
+        return f"Review by {self.user.email} for {self.product.title}"
+
+def product_media_path(instance, filename):
+    """Generate path for product media (images or videos)"""
+    media_type = "images" if instance.media_type == "image" else "videos"
+    return f'products/{instance.product.id}/{media_type}/{uuid.uuid4()}/{filename}'
+
+class ProductMedia(models.Model):
+    """
+    Model for storing product media (images or videos)
+    """
+    MEDIA_TYPE_CHOICES = [
+        ('image', 'Image'),
+        ('video', 'Video'),
+    ]
+    
+    product = models.ForeignKey('Product', on_delete=models.CASCADE, related_name='media')
+    media_type = models.CharField(max_length=10, choices=MEDIA_TYPE_CHOICES)
+    file = models.FileField(upload_to=product_media_path, storage=RawMediaCloudinaryStorage())
+    title = models.CharField(max_length=100, blank=True, null=True)
+    is_primary = models.BooleanField(default=False)  # Only applicable for images
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'Product Media'
+        verbose_name_plural = 'Product Media'
+        # Adding index to improve performance and reduce lock time
+        indexes = [
+            models.Index(fields=['product', 'media_type']),
+            models.Index(fields=['is_primary']),
+        ]
+        
+    def __str__(self):
+        return f"{self.get_media_type_display()} for {self.product.title}"

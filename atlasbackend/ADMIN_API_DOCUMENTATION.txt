@@ -1,3 +1,16 @@
+##################################################
+# ATLAS BACKEND ADMIN API DOCUMENTATION
+##################################################
+
+## IMPORTANT NOTICE ABOUT MEDIA UPLOADS
+The unified ProductMedia system is now the preferred way to handle all image and video uploads. 
+The endpoints under `/products/{id}/media/` and `/media/` should be used for all new media uploads.
+
+The separate `/products/{id}/images/` and `/products/{id}/videos/` endpoints are deprecated and 
+will be removed in a future update. They are currently maintained for backward compatibility only.
+
+##################################################
+
 ATLAS ADMIN PORTAL API DOCUMENTATION
 ===================================
 

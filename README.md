@@ -120,7 +120,18 @@ Email settings are also managed through the `.env` file. Update the email settin
 
 - `accounts/`: User authentication and profile management
 - `admin_portal/`: Admin user management, permissions, and roles
+- `products/`: Product management and unified media handling system
 - `atlasbackend/`: Main project settings and configuration
+
+### Media Upload System
+
+The application uses a unified media upload system through the `ProductMedia` model, which handles both images and videos for products. This approach replaces the older separate models for different media types.
+
+When uploading media for products, use the following endpoints:
+- `/api/products/{product_id}/media/` - For uploading media (images or videos) to a specific product
+- `/api/media/` - For global media operations
+
+The older endpoints for separate image and video uploads are deprecated and will be removed in a future release.
 
 ## API Documentation
 

@@ -57,9 +57,11 @@ INSTALLED_APPS = [
     'corsheaders',
     'django_countries',
     'phonenumber_field',
+    'django_filters',
     # Local apps
     'accounts',
     'admin_portal',
+    'products',
 ]
 
 MIDDLEWARE = [
@@ -173,8 +175,16 @@ DATABASES = {
         'PASSWORD': env('DB_PASSWORD', default=''),
         'HOST': env('DB_HOST', default=''),
         'PORT': env('DB_PORT', default=''),
+        # SQLite-specific settings to avoid database locks
+        'OPTIONS': {
+            'timeout': 30,  # Timeout in seconds
+        },
+        # Add ATOMIC_REQUESTS to make each HTTP request run in a transaction
+        'ATOMIC_REQUESTS': False,
     }
 }
+
+# Remove the problematic pragmas settings that's causing the error
 
 
 # Password validation
