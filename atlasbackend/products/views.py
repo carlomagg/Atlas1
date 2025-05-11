@@ -7,6 +7,8 @@ from django.db.models import Q, F
 from django.utils import timezone
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 import json
+import base64
+from django.core.files.base import ContentFile
 
 from .models import (
     Category,
@@ -596,86 +598,247 @@ class ProductMediaViewSet(viewsets.ModelViewSet):
 
 
 @api_view(['POST'])
-@parser_classes([MultiPartParser, FormParser])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
 @permission_classes([IsAuthenticated])
 def create_product_with_media(request):
-    """Create a product with images, videos, and brochures in a single request using the unified media system"""
+    """Create a product with images, videos, and brochures in a single request using the unified media system.
+    Supports both multipart/form-data and JSON requests.
+    
+    For multipart/form-data requests:
+    - product_data: JSON string with product details
+    - images: List of image files
+    - videos: List of video files
+    - video_titles: List of titles for videos (optional)
+    - brochures: List of brochure files
+    - brochure_titles: List of titles for brochures (optional)
+    
+    For JSON requests:
+    - product_data: Object with product details
+    - media_items: Array of objects with the following structure:
+        {
+            "media_type": "image" or "video",
+            "base64_data": "data:image/jpeg;base64,/9j/4AAQSkZ...",
+            "title": "Optional title",
+            "is_primary": true/false (Optional, only for images)
+        }
+    - brochure_items: Array of objects with the following structure:
+        {
+            "base64_data": "data:application/pdf;base64,JVBERi0x...",
+            "title": "Optional title"
+        }
+    """
     
     try:
-        # Extract product data from the form
-        product_data = json.loads(request.data.get('product_data', '{}'))
+        # Determine if this is a JSON request or a multipart/form-data request
+        content_type = request.content_type.lower()
+        is_json_request = 'application/json' in content_type
         
-        # Set the seller to the current user if not provided and user is not admin
-        if not request.user.is_admin and 'seller' not in product_data:
-            product_data['seller'] = request.user.id
-        
-        # If user is not admin, ensure they're only creating products for themselves
-        if not request.user.is_admin and 'seller' in product_data and int(product_data['seller']) != request.user.id:
-            return Response(
-                {"detail": "You can only create products for yourself."},
-                status=status.HTTP_403_FORBIDDEN
+        if is_json_request:
+            # Handle JSON request
+            request_data = request.data
+            product_data = request_data.get('product_data', {})
+            
+            # Set the seller to the current user if not provided and user is not admin
+            if not request.user.is_admin and 'seller' not in product_data:
+                product_data['seller'] = request.user.id
+            
+            # If user is not admin, ensure they're only creating products for themselves
+            if not request.user.is_admin and 'seller' in product_data and int(product_data['seller']) != request.user.id:
+                return Response(
+                    {"detail": "You can only create products for yourself."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            # Create the product with proper context
+            product_serializer = ProductCreateUpdateSerializer(
+                data=product_data,
+                context={'request': request}
             )
-        
-        # Create the product
-        product_serializer = ProductCreateUpdateSerializer(data=product_data)
-        if product_serializer.is_valid():
-            product = product_serializer.save()
             
-            # Process images using the unified ProductMedia model
-            images = request.FILES.getlist('images')
-            for i, image_file in enumerate(images):
-                media_data = {
-                    'file': image_file,
-                    'media_type': 'image',
-                    'is_primary': i == 0  # First image is primary
-                }
-                media_serializer = ProductMediaSerializer(data=media_data)
-                if media_serializer.is_valid():
-                    media_serializer.save(product=product)
+            if product_serializer.is_valid():
+                # For non-admin users, make sure seller is set even if validation doesn't require it
+                if not request.user.is_admin:
+                    product = product_serializer.save(seller=request.user)
                 else:
-                    # Log the error but continue processing other files
-                    print(f"Error saving image {i+1}: {media_serializer.errors}")
+                    product = product_serializer.save()
+                
+                # For JSON requests, we expect media data to be in a specific format
+                # Each media item should have a 'base64_data', 'media_type', and optionally 'title' and 'is_primary'
+                media_items = request_data.get('media_items', [])
+                
+                # Process media items
+                for i, media_item in enumerate(media_items):
+                    media_type = media_item.get('media_type')
+                    if not media_type or media_type not in ['image', 'video']:
+                        continue
+                    
+                    # Create a ContentFile from the base64 data
+                    if 'base64_data' not in media_item:
+                        continue
+                        
+                    try:
+                        # Extract file format from base64 data (assuming proper format: data:image/jpeg;base64,...)
+                        base64_data = media_item.get('base64_data', '')
+                        if not base64_data or ',' not in base64_data:
+                            continue
+                            
+                        format_data, base64_content = base64_data.split(',', 1)
+                        file_format = format_data.split(';')[0].split('/')[1]
+                        
+                        # Create a ContentFile from the base64 data
+                        binary_data = base64.b64decode(base64_content)
+                        file_name = f"{media_type}_{i}.{file_format}"
+                        file_content = ContentFile(binary_data, name=file_name)
+                        
+                        # Prepare media data
+                        media_data = {
+                            'file': file_content,
+                            'media_type': media_type,
+                            'title': media_item.get('title', f"{media_type.capitalize()} {i+1}"),
+                        }
+                        
+                        # Set is_primary for images only
+                        if media_type == 'image':
+                            # If is_primary is explicitly set to True or it's the first image and no others have is_primary
+                            is_primary = media_item.get('is_primary', i == 0)
+                            media_data['is_primary'] = is_primary
+                        
+                        # Save the media item
+                        media_serializer = ProductMediaSerializer(data=media_data)
+                        if media_serializer.is_valid():
+                            media_serializer.save(product=product)
+                        else:
+                            # Log the error but continue processing other files
+                            print(f"Error saving {media_type} {i+1}: {media_serializer.errors}")
+                    except Exception as e:
+                        print(f"Error processing media item {i+1}: {str(e)}")
+                
+                # Process brochures for JSON requests
+                brochure_items = request_data.get('brochure_items', [])
+                for i, brochure_item in enumerate(brochure_items):
+                    if 'base64_data' not in brochure_item:
+                        continue
+                    
+                    try:
+                        # Extract file format and content
+                        base64_data = brochure_item.get('base64_data', '')
+                        if not base64_data or ',' not in base64_data:
+                            continue
+                            
+                        format_data, base64_content = base64_data.split(',', 1)
+                        file_format = format_data.split(';')[0].split('/')[1]
+                        
+                        # Create a ContentFile from the base64 data
+                        binary_data = base64.b64decode(base64_content)
+                        file_name = f"brochure_{i}.{file_format}"
+                        file_content = ContentFile(binary_data, name=file_name)
+                        
+                        brochure_data = {
+                            'file': file_content,
+                            'title': brochure_item.get('title', f"Brochure {i+1}"),
+                        }
+                        
+                        brochure_serializer = ProductBrochureSerializer(data=brochure_data)
+                        if brochure_serializer.is_valid():
+                            brochure_serializer.save(product=product)
+                        else:
+                            # Log the error but continue processing other files
+                            print(f"Error saving brochure {i+1}: {brochure_serializer.errors}")
+                    except Exception as e:
+                        print(f"Error processing brochure item {i+1}: {str(e)}")
+                
+                # Return the created product with details
+                return Response(
+                    ProductDetailSerializer(product).data,
+                    status=status.HTTP_201_CREATED
+                )
             
-            # Process videos using the unified ProductMedia model
-            videos = request.FILES.getlist('videos')
-            video_titles = request.POST.getlist('video_titles', [])
-            for i, video_file in enumerate(videos):
-                title = video_titles[i] if i < len(video_titles) else f"Video {i+1}"
-                media_data = {
-                    'file': video_file,
-                    'media_type': 'video',
-                    'title': title
-                }
-                media_serializer = ProductMediaSerializer(data=media_data)
-                if media_serializer.is_valid():
-                    media_serializer.save(product=product)
-                else:
-                    # Log the error but continue processing other files
-                    print(f"Error saving video {i+1}: {media_serializer.errors}")
+            return Response(product_serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
-            # Process brochures
-            brochures = request.FILES.getlist('brochures')
-            brochure_titles = request.POST.getlist('brochure_titles', [])
-            for i, brochure_file in enumerate(brochures):
-                title = brochure_titles[i] if i < len(brochure_titles) else f"Brochure {i+1}"
-                brochure_data = {
-                    'file': brochure_file,
-                    'title': title
-                }
-                brochure_serializer = ProductBrochureSerializer(data=brochure_data)
-                if brochure_serializer.is_valid():
-                    brochure_serializer.save(product=product)
-                else:
-                    # Log the error but continue processing other files
-                    print(f"Error saving brochure {i+1}: {brochure_serializer.errors}")
+        else:
+            # Handle multipart/form-data request (original implementation)
+            # Extract product data from the form
+            product_data = json.loads(request.data.get('product_data', '{}'))
             
-            # Return the created product with details
-            return Response(
-                ProductDetailSerializer(product).data,
-                status=status.HTTP_201_CREATED
+            # Set the seller to the current user if not provided and user is not admin
+            if not request.user.is_admin and 'seller' not in product_data:
+                product_data['seller'] = request.user.id
+            
+            # If user is not admin, ensure they're only creating products for themselves
+            if not request.user.is_admin and 'seller' in product_data and int(product_data['seller']) != request.user.id:
+                return Response(
+                    {"detail": "You can only create products for yourself."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            # Create the product with proper context
+            product_serializer = ProductCreateUpdateSerializer(
+                data=product_data,
+                context={'request': request}
             )
-        
-        return Response(product_serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            
+            if product_serializer.is_valid():
+                # For non-admin users, make sure seller is set even if validation doesn't require it
+                if not request.user.is_admin:
+                    product = product_serializer.save(seller=request.user)
+                else:
+                    product = product_serializer.save()
+                
+                # Process images using the unified ProductMedia model
+                images = request.FILES.getlist('images')
+                for i, image_file in enumerate(images):
+                    media_data = {
+                        'file': image_file,
+                        'media_type': 'image',
+                        'is_primary': i == 0  # First image is primary
+                    }
+                    media_serializer = ProductMediaSerializer(data=media_data)
+                    if media_serializer.is_valid():
+                        media_serializer.save(product=product)
+                    else:
+                        # Log the error but continue processing other files
+                        print(f"Error saving image {i+1}: {media_serializer.errors}")
+                
+                # Process videos using the unified ProductMedia model
+                videos = request.FILES.getlist('videos')
+                video_titles = request.POST.getlist('video_titles', [])
+                for i, video_file in enumerate(videos):
+                    title = video_titles[i] if i < len(video_titles) else f"Video {i+1}"
+                    media_data = {
+                        'file': video_file,
+                        'media_type': 'video',
+                        'title': title
+                    }
+                    media_serializer = ProductMediaSerializer(data=media_data)
+                    if media_serializer.is_valid():
+                        media_serializer.save(product=product)
+                    else:
+                        # Log the error but continue processing other files
+                        print(f"Error saving video {i+1}: {media_serializer.errors}")
+                
+                # Process brochures
+                brochures = request.FILES.getlist('brochures')
+                brochure_titles = request.POST.getlist('brochure_titles', [])
+                for i, brochure_file in enumerate(brochures):
+                    title = brochure_titles[i] if i < len(brochure_titles) else f"Brochure {i+1}"
+                    brochure_data = {
+                        'file': brochure_file,
+                        'title': title
+                    }
+                    brochure_serializer = ProductBrochureSerializer(data=brochure_data)
+                    if brochure_serializer.is_valid():
+                        brochure_serializer.save(product=product)
+                    else:
+                        # Log the error but continue processing other files
+                        print(f"Error saving brochure {i+1}: {brochure_serializer.errors}")
+                
+                # Return the created product with details
+                return Response(
+                    ProductDetailSerializer(product).data,
+                    status=status.HTTP_201_CREATED
+                )
+            
+            return Response(product_serializer.errors, status=status.HTTP_400_BAD_REQUEST)
     
     except Exception as e:
         return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)

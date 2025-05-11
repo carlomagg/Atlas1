@@ -892,3 +892,68 @@ Example Response for no chart_type (default):
 }
 
 Note: The response format is compatible with Chart.js, a popular JavaScript charting library. 
+
+PRODUCT CATEGORY MANAGEMENT
+-------------------------
+
+1. Category Groups Management
+---------------------------
+Category groups are managed through the standard API endpoints documented in the main API documentation.
+Admin users have the following permissions for category groups:
+
+- Create new category groups: POST /api/products/category-groups/
+- Update existing category groups: PUT/PATCH /api/products/category-groups/{id}/
+- Delete category groups: DELETE /api/products/category-groups/{id}/
+
+Regular users can only list and view category groups but cannot modify them.
+
+When creating or updating category groups, the admin user will automatically be set as the creator.
+
+Example of creating a category group (Admin only):
+```
+POST /api/products/category-groups/
+{
+  "name": "Industrial Equipment",
+  "description": "All industrial equipment and machinery"
+}
+```
+
+Example of updating a category group (Admin only):
+```
+PATCH /api/products/category-groups/{id}/
+{
+  "description": "Updated description for industrial equipment and machinery"
+}
+```
+
+2. Category Management
+-------------------
+Similar to category groups, categories are managed through the standard API endpoints documented in the main API documentation.
+Admin users have the following permissions for categories:
+
+- Create new categories: POST /api/products/categories/
+- Update existing categories: PUT/PATCH /api/products/categories/{id}/
+- Delete categories: DELETE /api/products/categories/{id}/
+- Assign categories to category groups
+
+Regular users can only list and view categories but cannot modify them.
+
+Example of creating a category and assigning it to a group (Admin only):
+```
+POST /api/products/categories/
+{
+  "name": "Drilling Equipment",
+  "description": "Industrial drilling equipment",
+  "group": 1,
+  "parent": null
+}
+```
+
+Example of updating a category (Admin only):
+```
+PATCH /api/products/categories/{id}/
+{
+  "name": "Drilling Machinery",
+  "group": 2
+}
+``` 
