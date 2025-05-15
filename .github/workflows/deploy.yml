@@ -37,4 +37,4 @@ jobs:
             docker pull irondijonathan/atlas-backend:latest
             docker stop atlas-backend || true
             docker rm atlas-backend || true
-            docker run -d --env-file /home/ubuntu/atlas-wd-backend -p 8000:8000 --name atlas-backend irondijonathan/atlas-backend:latest
+            docker run --platform linux/amd64 -d --env-file /home/ubuntu/atlas-wd-backend/.env -p 8000:8000 --name atlas-backend irondijonathan/atlas-backend:latest
