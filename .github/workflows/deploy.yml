@@ -13,20 +13,24 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v3
 
+      - name: Set up QEMU (for multi-arch builds)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Log in to DockerHub
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v2
-
       - name: Build and push multi-platform image
         run: |
-          docker buildx build --platform linux/amd64,linux/arm64 -t irondijonathan/atlas-backend:latest --push ./atlasbackend
-
-
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            -t irondijonathan/atlas-backend:latest \
+            --push ./atlasbackend
 
       - name: SSH into EC2 and deploy new image
         uses: appleboy/ssh-action@v1.0.3
@@ -38,4 +42,8 @@ jobs:
             docker pull irondijonathan/atlas-backend:latest
             docker stop atlas-backend || true
             docker rm atlas-backend || true
-            docker run --platform linux/amd64 -d --env-file /home/ubuntu/atlas-wd-backend/.env -p 8000:8000 --name atlas-backend irondijonathan/atlas-backend:latest
+            docker run -d \
+              --env-file /home/ubuntu/atlas-wd-backend/.env \
+              -p 8000:8000 \
+              --name atlas-backend \
+              irondijonathan/atlas-backend:latest
