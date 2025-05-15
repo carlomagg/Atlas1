@@ -24,6 +24,7 @@ jobs:
           docker build -t irondijonathan/atlas-backend:latest .
           docker push irondijonathan/atlas-backend:latest
 
+
       - name: SSH into EC2 and deploy new image
         uses: appleboy/ssh-action@v1.0.3
         with:
