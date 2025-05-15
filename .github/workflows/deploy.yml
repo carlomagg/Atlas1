@@ -21,8 +21,9 @@ jobs:
 
       - name: Build and push image
         run: |
-          docker build -t irondijonathan/atlas-backend:latest .
+          docker build -t irondijonathan/atlas-backend:latest ./atlasbackend
           docker push irondijonathan/atlas-backend:latest
+
 
 
       - name: SSH into EC2 and deploy new image
