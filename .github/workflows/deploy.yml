@@ -26,6 +26,7 @@ jobs:
 
 
 
+
       - name: SSH into EC2 and deploy new image
         uses: appleboy/ssh-action@v1.0.3
         with:
