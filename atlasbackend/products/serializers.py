@@ -218,6 +218,9 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
             'seller', 'is_active', 'is_featured'
         ]
         read_only_fields = ['id']
+        extra_kwargs = {
+            'seller': {'required': False},  # Make seller optional
+        }
     
     def create(self, validated_data):
         specifications_data = validated_data.pop('specifications', [])

@@ -2350,3 +2350,223 @@ Notes:
 - When creating a mega menu in the frontend, use the root_categories endpoint to get top-level categories
 - For each top-level category, you can use the subcategories endpoint to get its children
 - This hierarchy can be used to create a multi-level nested category tree/menu
+
+=== CATEGORY GROUP ENDPOINTS ===
+
+These endpoints allow management of category groups, which are used to organize product categories into logical collections.
+
+1. List All Category Groups
+   - Endpoint: /api/products/category-groups/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get a list of all category groups
+   - Query Parameters:
+     - search: Search by name or description
+     - ordering: Order results by name or created_at
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "name": "Electronics",
+         "slug": "electronics"
+       },
+       {
+         "id": 2,
+         "name": "Home Appliances",
+         "slug": "home-appliances"
+       },
+       ...
+     ]
+     ```
+   - Notes:
+     - This endpoint returns a simplified list of category groups
+     - All authenticated users can access this endpoint
+
+2. Get Category Group Details
+   - Endpoint: /api/products/category-groups/{id}/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get detailed information about a specific category group
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "name": "Electronics",
+       "description": "Electronic devices and accessories",
+       "slug": "electronics",
+       "created_by_info": {
+         "id": 1,
+         "email": "admin@example.com",
+         "full_name": "Admin User"
+       },
+       "created_at": "2023-05-15T10:30:00Z",
+       "updated_at": "2023-05-15T10:30:00Z"
+     }
+     ```
+   - Notes:
+     - This endpoint returns detailed information about a category group
+     - All authenticated users can access this endpoint
+
+3. Create Category Group (Admin Only)
+   - Endpoint: /api/products/category-groups/
+   - Method: POST
+   - Authentication: Required (Admin only)
+   - Description: Create a new category group
+   - Request Body:
+     ```
+     {
+       "name": "Office Supplies",
+       "description": "Office stationery and supplies"
+     }
+     ```
+   - Response (201 Created):
+     ```
+     {
+       "id": 3,
+       "name": "Office Supplies",
+       "description": "Office stationery and supplies",
+       "slug": "office-supplies",
+       "created_by_info": {
+         "id": 1,
+         "email": "admin@example.com",
+         "full_name": "Admin User"
+       },
+       "created_at": "2023-05-16T09:45:00Z",
+       "updated_at": "2023-05-16T09:45:00Z"
+     }
+     ```
+   - Notes:
+     - Only admin users can create category groups
+     - The slug is automatically generated from the name
+     - The current user is automatically set as the creator
+
+4. Update Category Group (Admin Only)
+   - Endpoint: /api/products/category-groups/{id}/
+   - Method: PUT/PATCH
+   - Authentication: Required (Admin only)
+   - Description: Update an existing category group
+   - Request Body (PUT - full update):
+     ```
+     {
+       "name": "Office Equipment",
+       "description": "Office stationery, supplies, and equipment"
+     }
+     ```
+   - Request Body (PATCH - partial update):
+     ```
+     {
+       "description": "Office stationery, supplies, and equipment"
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "id": 3,
+       "name": "Office Equipment",
+       "description": "Office stationery, supplies, and equipment",
+       "slug": "office-equipment",
+       "created_by_info": {
+         "id": 1,
+         "email": "admin@example.com",
+         "full_name": "Admin User"
+       },
+       "created_at": "2023-05-16T09:45:00Z",
+       "updated_at": "2023-05-16T10:15:00Z"
+     }
+     ```
+   - Notes:
+     - Only admin users can update category groups
+     - The slug is automatically updated if the name changes
+
+5. Delete Category Group (Admin Only)
+   - Endpoint: /api/products/category-groups/{id}/
+   - Method: DELETE
+   - Authentication: Required (Admin only)
+   - Description: Delete a category group
+   - Response (204 No Content)
+   - Notes:
+     - Only admin users can delete category groups
+     - Deleting a category group will not delete associated categories, but they will no longer be associated with any group
+
+6. List Categories in a Group
+   - Endpoint: /api/products/category-groups/{id}/categories/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get all categories belonging to a specific category group
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "name": "Laptops",
+         "slug": "laptops",
+         "group": 1,
+         "group_info": {
+           "id": 1,
+           "name": "Electronics",
+           "slug": "electronics"
+         }
+       },
+       {
+         "id": 2,
+         "name": "Smartphones",
+         "slug": "smartphones",
+         "group": 1,
+         "group_info": {
+           "id": 1,
+           "name": "Electronics",
+           "slug": "electronics"
+         }
+       },
+       ...
+     ]
+     ```
+   - Notes:
+     - This endpoint returns all categories that belong to the specified category group
+     - All authenticated users can access this endpoint
+
+7. Filter Categories by Group Slug
+   - Endpoint: /api/products/categories/by_group/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get categories filtered by a group's slug
+   - Query Parameters:
+     - group_slug: The slug of the category group to filter by (required)
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "name": "Laptops",
+         "slug": "laptops",
+         "group": 1,
+         "group_info": {
+           "id": 1,
+           "name": "Electronics",
+           "slug": "electronics"
+         }
+       },
+       {
+         "id": 2,
+         "name": "Smartphones",
+         "slug": "smartphones",
+         "group": 1,
+         "group_info": {
+           "id": 1,
+           "name": "Electronics",
+           "slug": "electronics"
+         }
+       },
+       ...
+     ]
+     ```
+   - Error Response (400 Bad Request):
+     ```
+     {
+       "detail": "Group slug parameter is required"
+     }
+     ```
+   - Notes:
+     - This endpoint requires a group_slug query parameter
+     - All authenticated users can access this endpoint
