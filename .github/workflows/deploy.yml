@@ -19,11 +19,12 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Build and push image
-        run: |
-          docker build -t irondijonathan/atlas-backend:latest ./atlasbackend
-          docker push irondijonathan/atlas-backend:latest
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v2
 
+      - name: Build and push multi-platform image
+        run: |
+          docker buildx build --platform linux/amd64,linux/arm64 -t irondijonathan/atlas-backend:latest --push ./atlasbackend
 
 
 
