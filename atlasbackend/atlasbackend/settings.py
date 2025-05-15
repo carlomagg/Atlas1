@@ -167,19 +167,18 @@ WSGI_APPLICATION = 'atlasbackend.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
+DB_ENGINE = env('DB_ENGINE', default='django.db.backends.sqlite3')
+DB_NAME = env('DB_NAME', default='db.sqlite3')
+
 DATABASES = {
     'default': {
-        'ENGINE': env('DB_ENGINE'),
-        'NAME': env('DB_NAME') if env('DB_ENGINE') != 'django.db.backends.sqlite3' else BASE_DIR / env('DB_NAME'),
+        'ENGINE': DB_ENGINE,
+        'NAME': DB_NAME if DB_ENGINE != 'django.db.backends.sqlite3' else str(BASE_DIR / DB_NAME),
         'USER': env('DB_USER', default=''),
         'PASSWORD': env('DB_PASSWORD', default=''),
         'HOST': env('DB_HOST', default=''),
         'PORT': env('DB_PORT', default=''),
-        # SQLite-specific settings to avoid database locks
-        'OPTIONS': {
-            'timeout': 30,  # Timeout in seconds
-        },
-        # Add ATOMIC_REQUESTS to make each HTTP request run in a transaction
+        'OPTIONS': {'timeout': 30} if DB_ENGINE == 'django.db.backends.sqlite3' else {},
         'ATOMIC_REQUESTS': False,
     }
 }

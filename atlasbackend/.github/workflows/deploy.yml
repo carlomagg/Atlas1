@@ -1,0 +1,37 @@
+name: CI/CD - Build & Push Docker Image
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Log in to DockerHub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Build and push image
+        run: |
+          docker build -t irondijonathan/atlas-backend:latest .
+          docker push irondijonathan/atlas-backend:latest
+
+      - name: SSH into EC2 and deploy new image
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            docker pull irondijonathan/atlas-backend:latest
+            docker stop atlas-backend || true
+            docker rm atlas-backend || true
+            docker run -d --env-file /home/ubuntu/atlas-wd-backend -p 8000:8000 --name atlas-backend irondijonathan/atlas-backend:latest
