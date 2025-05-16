@@ -604,9 +604,10 @@ class PreRegistrationUpdateView(generics.UpdateAPIView):
 class PreRegistrationDeleteView(generics.DestroyAPIView):
     """
     API endpoint that allows pre-registrations to be deleted.
+    This endpoint does not require authentication to allow individuals to delete their own pre-registrations.
     """
     queryset = PreRegistration.objects.all()
-    permission_classes = [IsAuthenticated, IsAdminUser]
+    permission_classes = [AllowAny]
     
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()

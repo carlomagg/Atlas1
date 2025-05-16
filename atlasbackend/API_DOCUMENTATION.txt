@@ -662,6 +662,22 @@ Note: This performs a soft delete by setting is_active to false rather than actu
      - This can be used to clean up stale or abandoned registration attempts
      - It should be used carefully as it will delete all pre-registration records regardless of status
 
+2. Delete Individual Pre-Registration
+   - Endpoint: /api/auth/pre-registrations/{id}/
+   - Method: DELETE
+   - Authentication: Not required
+   - Description: Delete a specific pre-registration record by ID
+   - Response (200 OK):
+     ```
+     {
+       "message": "Pre-registration user@example.com deleted successfully"
+     }
+     ```
+   - Notes:
+     - This endpoint allows anyone to delete a pre-registration by ID
+     - Useful for individuals who want to delete their registration information
+     - No authentication is required to make this more accessible
+
 === Admin Portal Agent Dashboard APIs ===
 
 1. Agent Dashboard Overview
