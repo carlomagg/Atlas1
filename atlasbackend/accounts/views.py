@@ -601,21 +601,35 @@ class PreRegistrationUpdateView(generics.UpdateAPIView):
             "pre_registration": serializer.data
         })
 
-class PreRegistrationDeleteView(generics.DestroyAPIView):
+class PreRegistrationDeleteView(APIView):
     """
-    API endpoint that allows pre-registrations to be deleted.
+    API endpoint that allows pre-registrations to be deleted by email.
     This endpoint does not require authentication to allow individuals to delete their own pre-registrations.
     """
-    queryset = PreRegistration.objects.all()
     permission_classes = [AllowAny]
     
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        self.perform_destroy(instance)
-        return Response(
-            {"message": f"Pre-registration {instance.email} deleted successfully"},
-            status=status.HTTP_200_OK
-        )
+    def post(self, request):
+        email = request.data.get('email')
+        
+        if not email:
+            return Response(
+                {"message": "Email is required"}, 
+                status=status.HTTP_400_BAD_REQUEST
+            )
+            
+        try:
+            pre_reg = PreRegistration.objects.get(email=email)
+            pre_reg.delete()
+            
+            return Response(
+                {"message": f"Pre-registration {email} deleted successfully"},
+                status=status.HTTP_200_OK
+            )
+        except PreRegistration.DoesNotExist:
+            return Response(
+                {"message": "No pre-registration found with this email"},
+                status=status.HTTP_404_NOT_FOUND
+            )
 
 # Agent Application Management Views
 
