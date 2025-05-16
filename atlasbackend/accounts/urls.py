@@ -18,6 +18,7 @@ from .views import (
     UserByAtlasIDView,
     PublicUserSearchView,
     CleanupPreRegistrationsView,
+    PreRegistrationDeleteView,
     AgentApplicationSubmitView,
     AgentApplicationListView,
     AgentApplicationDetailView,
@@ -66,6 +67,7 @@ urlpatterns = [
     
     # Pre-registration management
     path('pre-registrations/cleanup/', CleanupPreRegistrationsView.as_view(), name='cleanup-pre-registrations'),
+    path('pre-registrations/<int:pk>/', PreRegistrationDeleteView.as_view(), name='pre-registration-delete'),
     
     # Agent application endpoints
     path('agents/apply/', AgentApplicationSubmitView.as_view(), name='agent-apply'),
