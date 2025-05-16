@@ -37,3 +37,5 @@ tzdata==2025.2
 uritemplate==4.1.1
 urllib3==2.4.0
 virtualenv==20.29.1
+psycopg2>=2.9,<3
+gunicorn>=20.1.0

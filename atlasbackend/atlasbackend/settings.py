@@ -36,7 +36,7 @@ SECRET_KEY = env('SECRET_KEY', default='django-insecure-6ljq!710%jll)@xms#xp%yyd
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env.bool('DEBUG', default=True)
 
-ALLOWED_HOSTS = ['localhost', '127.0.0.1']
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', '34.239.228.72']
 
 
 # Application definition
@@ -105,6 +105,8 @@ CORS_ALLOWED_ORIGINS = [
     'http://localhost:8000',  # Django default port
     'http://127.0.0.1:3000',
     'http://127.0.0.1:8000',
+    'http://34.239.228.72',
+    'http://34.239.228.72:3000',
     # Add your frontend domains here
     # 'https://yourdomain.com',
     # 'https://app.yourdomain.com',
@@ -168,19 +170,18 @@ WSGI_APPLICATION = 'atlasbackend.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
+DB_ENGINE = env('DB_ENGINE', default='django.db.backends.sqlite3')
+DB_NAME = env('DB_NAME', default='db.sqlite3')
+
 DATABASES = {
     'default': {
-        'ENGINE': env('DB_ENGINE'),
-        'NAME': env('DB_NAME') if env('DB_ENGINE') != 'django.db.backends.sqlite3' else BASE_DIR / env('DB_NAME'),
+        'ENGINE': DB_ENGINE,
+        'NAME': DB_NAME if DB_ENGINE != 'django.db.backends.sqlite3' else str(BASE_DIR / DB_NAME),
         'USER': env('DB_USER', default=''),
         'PASSWORD': env('DB_PASSWORD', default=''),
         'HOST': env('DB_HOST', default=''),
         'PORT': env('DB_PORT', default=''),
-        # SQLite-specific settings to avoid database locks
-        'OPTIONS': {
-            'timeout': 30,  # Timeout in seconds
-        },
-        # Add ATOMIC_REQUESTS to make each HTTP request run in a transaction
+        'OPTIONS': {'timeout': 30} if DB_ENGINE == 'django.db.backends.sqlite3' else {},
         'ATOMIC_REQUESTS': False,
     }
 }
