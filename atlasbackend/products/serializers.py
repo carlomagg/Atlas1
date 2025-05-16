@@ -162,51 +162,70 @@ class ProductListSerializer(serializers.ModelSerializer):
         return 0
 
 
-class ProductDetailSerializer(serializers.ModelSerializer):
-    """Detailed serializer for single product view"""
-    category_info = CategorySerializer(source='category', read_only=True)
-    seller_info = UserBasicSerializer(source='seller', read_only=True)
-    images = ProductImageSerializer(many=True, read_only=True)
-    videos = ProductVideoSerializer(many=True, read_only=True)
-    brochures = ProductBrochureSerializer(many=True, read_only=True)
+class ProductSerializer(serializers.ModelSerializer):
+    """Base serializer for Product model"""
+    category_name = serializers.StringRelatedField(source='category')
     media = serializers.SerializerMethodField()
-    reviews = ProductReviewSerializer(many=True, read_only=True)
-    related_products = ProductListSerializer(many=True, read_only=True)
-    specifications = ProductSpecificationSerializer(many=True, read_only=True)
-    average_rating = serializers.SerializerMethodField()
     
     class Meta:
         model = Product
         fields = [
-            'id', 'title', 'slug', 'product_type', 'keywords', 'article_model_no',
-            'category', 'category_info',
-            'description', 'specification', 'specifications', 'production_capacity', 
-            'packaging_delivery', 'benefits', 'others', 'customer_feedback',
-            'questions_answers', 'seller', 'seller_info', 'images', 'videos', 
-            'media', 'brochures', 'reviews', 'related_products', 'average_rating',
-            'is_active', 'is_featured', 'view_count', 'created_at', 'updated_at'
+            'id', 'title', 'slug', 'product_type', 'category',
+            'category_name', 'seller', 'media', 'is_active', 
+            'is_featured', 'created_at', 'status'
         ]
-        read_only_fields = ['slug', 'created_at', 'updated_at', 'view_count']
-        extra_kwargs = {
-            'category': {'write_only': True},
-            'seller': {'write_only': True}
-        }
-    
-    def get_average_rating(self, obj):
-        reviews = obj.reviews.all()
-        if reviews:
-            return sum(review.rating for review in reviews) / len(reviews)
-        return 0
         
     def get_media(self, obj):
-        """Get all media files for the product"""
-        media = obj.media.all()
-        return ProductMediaSerializer(media, many=True).data
+        # Get primary image or first image if no primary
+        primary_media = obj.media.filter(media_type='image', is_primary=True).first()
+        if not primary_media:
+            primary_media = obj.media.filter(media_type='image').first()
+            
+        if primary_media:
+            return ProductMediaSerializer(primary_media).data
+        return None
+
+
+class ProductDetailSerializer(serializers.ModelSerializer):
+    """Detailed serializer for Product model including all fields and relations"""
+    category_name = serializers.StringRelatedField(source='category')
+    category_path = serializers.SerializerMethodField()
+    seller_details = UserBasicSerializer(source='seller', read_only=True)
+    media = ProductMediaSerializer(many=True, read_only=True)
+    brochures = ProductBrochureSerializer(many=True, read_only=True)
+    related_products = ProductSerializer(many=True, read_only=True)
+    specifications = ProductSpecificationSerializer(many=True, read_only=True)
+    
+    class Meta:
+        model = Product
+        fields = [
+            'id', 'title', 'slug', 'product_type', 'keywords', 
+            'article_model_no', 'category', 'category_name', 
+            'category_path', 'description', 'specification', 
+            'specifications', 'production_capacity', 
+            'packaging_delivery', 'benefits', 'others',
+            'customer_feedback', 'questions_answers', 'seller',
+            'seller_details', 'media', 'brochures', 'related_products',
+            'is_active', 'is_featured', 'view_count', 
+            'created_at', 'updated_at', 'status'
+        ]
+        
+    def get_category_path(self, obj):
+        """Get the full category path for product"""
+        if not obj.category:
+            return []
+            
+        ancestors = obj.category.get_ancestors(include_self=True)
+        return [{"id": cat.id, "name": cat.name, "slug": cat.slug} for cat in ancestors]
 
 
 class ProductCreateUpdateSerializer(serializers.ModelSerializer):
-    """Serializer for creating and updating products"""
-    specifications = ProductSpecificationSerializer(many=True, required=False)
+    """
+    Serializer for creating and updating products
+    
+    This serializer handles product creation and updates, including nested specifications.
+    """
+    specifications = ProductSpecificationSerializer(many=True, required=False, help_text="List of product specifications")
     
     class Meta:
         model = Product
@@ -215,11 +234,27 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
             'category', 'description', 'specification', 'specifications',
             'production_capacity', 'packaging_delivery', 'benefits', 
             'others', 'customer_feedback', 'questions_answers', 
-            'seller', 'is_active', 'is_featured'
+            'seller', 'is_active', 'is_featured', 'status'
         ]
         read_only_fields = ['id']
         extra_kwargs = {
-            'seller': {'required': False},  # Make seller optional
+            'title': {'help_text': 'Product title'},
+            'product_type': {'help_text': 'Type of product'},
+            'keywords': {'help_text': 'Comma separated keywords for SEO', 'required': False},
+            'article_model_no': {'help_text': 'Product model number', 'required': False},
+            'category': {'help_text': 'Product category ID'},
+            'description': {'help_text': 'Detailed product description', 'required': False},
+            'specification': {'help_text': 'Technical specifications text', 'required': False},
+            'production_capacity': {'help_text': 'Production capacity details', 'required': False},
+            'packaging_delivery': {'help_text': 'Packaging and delivery information', 'required': False},
+            'benefits': {'help_text': 'Product benefits', 'required': False},
+            'others': {'help_text': 'Additional information', 'required': False},
+            'customer_feedback': {'help_text': 'Customer feedback', 'required': False},
+            'questions_answers': {'help_text': 'Frequently asked questions', 'required': False},
+            'seller': {'help_text': 'User ID of the seller', 'required': False},
+            'is_active': {'help_text': 'Whether the product is active', 'required': False},
+            'is_featured': {'help_text': 'Whether the product is featured', 'required': False},
+            'status': {'help_text': 'Product status (PENDING, APPROVED, REJECTED)', 'required': False}
         }
     
     def create(self, validated_data):
@@ -256,3 +291,41 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
             if not request.user.is_admin and 'seller' in data and data['seller'].id != request.user.id:
                 raise serializers.ValidationError("You can only create products for yourself.")
         return data 
+
+
+class ProductApprovalSerializer(serializers.ModelSerializer):
+    """
+    Serializer for admins to approve or reject products
+    """
+    status = serializers.ChoiceField(choices=['APPROVED', 'REJECTED'])
+    rejection_reason = serializers.CharField(required=False, allow_blank=True)
+    
+    class Meta:
+        model = Product
+        fields = ['status', 'rejection_reason']
+    
+    def validate(self, attrs):
+        # If status is REJECTED, rejection_reason is required
+        if attrs.get('status') == 'REJECTED' and not attrs.get('rejection_reason'):
+            raise serializers.ValidationError({"rejection_reason": "Rejection reason is required when rejecting a product"})
+        return attrs
+    
+    def update(self, instance, validated_data):
+        from django.utils import timezone
+        
+        # Get the admin processing the product
+        admin = self.context['request'].user
+        
+        # Update the product status
+        instance.status = validated_data.get('status', instance.status)
+        
+        # If rejecting, add the rejection reason
+        if instance.status == 'REJECTED':
+            instance.rejection_reason = validated_data.get('rejection_reason')
+        
+        # Mark as processed
+        instance.processed_at = timezone.now()
+        instance.processed_by = admin
+        
+        instance.save()
+        return instance 

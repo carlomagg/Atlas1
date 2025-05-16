@@ -36,6 +36,13 @@ class User(AbstractUser):
         ('VERIFIED', 'Verified'),
         ('REJECTED', 'Rejected'),
     ]
+    
+    # Member status choices
+    MEMBER_STATUS_CHOICES = [
+        ('MEMBER', 'Member'),
+        ('PREMIUM', 'Premium Member'),
+        ('VIP', 'VIP Member'),
+    ]
 
     email = models.EmailField(unique=True)
     title = models.CharField(max_length=3, choices=TITLE_CHOICES)
@@ -47,6 +54,9 @@ class User(AbstractUser):
     is_email_verified = models.BooleanField(default=True)  # Since we verify before creating user
     atlas_id = models.CharField(max_length=15, unique=True, null=True, blank=True)  # Format: ATL followed by numbers and letters
     is_admin = models.BooleanField(default=False, help_text='Designates whether the user has admin privileges')
+    
+    # Member status field - active immediately after registration
+    member_status = models.CharField(max_length=10, choices=MEMBER_STATUS_CHOICES, default='MEMBER', help_text='User membership status')
     
     # Agent related fields
     is_agent = models.BooleanField(default=False, help_text='Designates whether the user is an agent')
@@ -67,6 +77,7 @@ class User(AbstractUser):
 
     # Additional optional profile fields
     profile_image = models.ImageField(upload_to='profile_images/', null=True, blank=True, storage=RawMediaCloudinaryStorage())
+    website = models.URLField(max_length=255, null=True, blank=True, help_text='User website URL')
     backup_email = models.EmailField(null=True, blank=True)
     alternative_email = models.EmailField(null=True, blank=True)
     department = models.CharField(max_length=100, null=True, blank=True)

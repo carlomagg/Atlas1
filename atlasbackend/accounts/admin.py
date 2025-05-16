@@ -263,8 +263,8 @@ class UserCreationForm(forms.ModelForm):
     class Meta:
         model = User
         fields = ('email', 'username', 'full_name', 'title', 'company_name', 'country', 
-                 'phone_number', 'business_type', 'is_admin', 'profile_image', 'backup_email', 
-                 'alternative_email', 'department', 'social_media_contact', 'position')
+                 'phone_number', 'business_type', 'is_admin', 'profile_image', 'website', 'member_status',
+                 'backup_email', 'alternative_email', 'department', 'social_media_contact', 'position')
 
     def clean_password2(self):
         # Check that the two password entries match
@@ -296,7 +296,8 @@ class UserChangeForm(forms.ModelForm):
                  'business_type', 'is_active', 'is_admin', 'is_email_verified', 'atlas_id',
                  'is_agent', 'is_agent_active', 'agent_approved_at', 'agent_approved_by', 'agent_referred_by',
                  'business_verification_status', 'business_verified_at', 'business_verified_by',
-                 'profile_image', 'backup_email', 'alternative_email', 'department', 'social_media_contact', 'position')
+                 'profile_image', 'website', 'member_status', 'backup_email', 'alternative_email', 
+                 'department', 'social_media_contact', 'position')
 
     def clean_password(self):
         # Regardless of what the user provides, return the initial value.
@@ -314,11 +315,12 @@ class UserAdmin(BaseUserAdmin):
     actions = [promote_to_admin]
 
     # The fields to be used in displaying the User model.
-    list_display = ('email', 'full_name', 'atlas_id', 'is_admin', 'is_agent', 'is_agent_active', 'agent_status_display', 'business_verification_status')
-    list_filter = ('is_admin', 'is_active', 'is_email_verified', 'is_agent', 'is_agent_active', 'business_verification_status')
+    list_display = ('email', 'full_name', 'atlas_id', 'is_admin', 'is_agent', 'is_agent_active', 'agent_status_display', 'business_verification_status', 'member_status')
+    list_filter = ('is_admin', 'is_active', 'is_email_verified', 'is_agent', 'is_agent_active', 'business_verification_status', 'member_status')
     fieldsets = (
         (None, {'fields': ('email', 'password', 'username', 'atlas_id')}),
         ('Personal info', {'fields': ('title', 'full_name', 'company_name', 'country', 'phone_number', 'business_type')}),
+        ('Member Info', {'fields': ('member_status', 'website')}),
         ('Additional Profile Info', {'fields': ('profile_image', 'profile_image_display', 'backup_email', 'alternative_email', 'department', 'social_media_contact', 'position')}),
         ('Permissions', {'fields': ('is_active', 'is_admin', 'is_email_verified', 'is_superuser', 'groups', 'user_permissions')}),
         ('Agent Info', {'fields': ('is_agent', 'is_agent_active', 'agent_approved_at', 'agent_approved_by', 'agent_referred_by', 'agent_details_display')}),
@@ -335,6 +337,10 @@ class UserAdmin(BaseUserAdmin):
         (None, {
             'classes': ('wide',),
             'fields': ('email', 'username', 'full_name', 'title', 'company_name', 'country', 'phone_number', 'business_type', 'is_admin', 'password1', 'password2'),
+        }),
+        ('Member Info', {
+            'classes': ('wide',),
+            'fields': ('member_status', 'website'),
         }),
         ('Additional Profile Info', {
             'classes': ('wide',),

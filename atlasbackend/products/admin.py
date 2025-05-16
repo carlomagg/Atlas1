@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.utils.safestring import mark_safe
 from .models import (
     Category,
     CategoryGroup,
@@ -10,6 +11,8 @@ from .models import (
     ProductSpecification,
     ProductMedia
 )
+from django.utils import timezone
+from django.contrib import messages
 
 # Mark legacy media models as deprecated
 class ProductImageInline(admin.TabularInline):
@@ -56,7 +59,7 @@ class CategoryGroupAdmin(admin.ModelAdmin):
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
-    list_display = ['name', 'parent', 'group', 'slug', 'created_by', 'created_at']
+    list_display = ['name', 'parent', 'group', 'display_subcategories', 'slug', 'created_by', 'created_at']
     list_filter = ['parent', 'group', 'created_at']
     search_fields = ['name', 'description']
     readonly_fields = ['slug', 'created_at', 'updated_at']
@@ -66,15 +69,90 @@ class CategoryAdmin(admin.ModelAdmin):
         qs = super().get_queryset(request)
         # First show root categories, then their children
         return qs.order_by('parent__id', 'name')
+    
+    def display_subcategories(self, obj):
+        """Display direct subcategories for this category"""
+        subcategories = obj.children.all()
+        if subcategories:
+            # Format subcategories as a bulleted list with styling
+            subcategory_names = [f'<span style="color:#007bff;">{sub.name}</span>' for sub in subcategories]
+            return mark_safe("<ul style='margin: 0; padding-left: 15px;'>" + 
+                           "".join([f"<li>{name}</li>" for name in subcategory_names]) + 
+                           "</ul>")
+        return mark_safe("<span style='color:#999;font-style:italic;'>No subcategories</span>")
+    
+    display_subcategories.short_description = "Subcategories"
+
+# Product approval actions
+def approve_products(modeladmin, request, queryset):
+    """
+    Admin action to approve selected product listings
+    """
+    approved_count = 0
+    
+    for product in queryset.filter(status='PENDING'):
+        # Update product status
+        product.status = 'APPROVED'
+        product.processed_at = timezone.now()
+        product.processed_by = request.user
+        product.save()
+        
+        # Send notification email to seller (if desired)
+        # try:
+        #     from django.core.mail import send_mail
+        #     from django.conf import settings
+        #     
+        #     subject = "Your Product Has Been Approved"
+        #     message = f"""
+        #     Congratulations!
+        #     
+        #     Your product "{product.title}" has been approved and is now live on our platform.
+        #     
+        #     Regards,
+        #     The Atlas Team
+        #     """
+        #     
+        #     from_email = settings.DEFAULT_FROM_EMAIL
+        #     recipient_list = [product.seller.email]
+        #     send_mail(subject, message, from_email, recipient_list, fail_silently=True)
+        # except Exception as e:
+        #     # Log the error but continue processing
+        #     import logging
+        #     logger = logging.getLogger(__name__)
+        #     logger.error(f"Failed to send product approval email: {e}")
+        
+        approved_count += 1
+    
+    if approved_count > 0:
+        messages.success(request, f"{approved_count} product(s) successfully approved.")
+    else:
+        messages.info(request, "No pending products were found to approve.")
+
+approve_products.short_description = "Approve selected products"
+
+def reject_products(modeladmin, request, queryset):
+    """
+    Admin action to reject selected products
+    """
+    # We can only process a rejection if a reason is provided
+    # The admin will need to use the change form to add a rejection reason
+    pending_count = queryset.filter(status='PENDING').count()
+    if pending_count > 0:
+        messages.warning(request, f"Please edit each product individually to provide a rejection reason. {pending_count} pending product(s) found.")
+    else:
+        messages.info(request, "No pending products were found to reject.")
+
+reject_products.short_description = "Reject selected products (requires editing to add reason)"
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    list_display = ['title', 'category', 'seller', 'is_active', 'is_featured', 'view_count', 'created_at']
-    list_filter = ['category', 'is_active', 'is_featured', 'created_at']
+    list_display = ['title', 'category', 'seller', 'status', 'is_active', 'is_featured', 'view_count', 'created_at']
+    list_filter = ['category', 'status', 'is_active', 'is_featured', 'created_at']
     search_fields = ['title', 'description', 'keywords', 'article_model_no']
-    readonly_fields = ['slug', 'view_count', 'created_at', 'updated_at']
+    readonly_fields = ['slug', 'view_count', 'created_at', 'updated_at', 'processed_at']
     filter_horizontal = ['related_products']
     inlines = [ProductMediaInline, ProductBrochureInline, ProductReviewInline, ProductSpecificationInline]
+    actions = [approve_products, reject_products]
     fieldsets = (
         ('Basic Information', {
             'fields': ('title', 'slug', 'product_type', 'keywords', 'article_model_no', 'seller')
@@ -87,6 +165,9 @@ class ProductAdmin(admin.ModelAdmin):
                       'packaging_delivery', 'benefits', 'others', 
                       'customer_feedback', 'questions_answers')
         }),
+        ('Approval', {
+            'fields': ('status', 'rejection_reason', 'processed_at', 'processed_by'),
+        }),
         ('Status', {
             'fields': ('is_active', 'is_featured')
         }),
@@ -97,6 +178,15 @@ class ProductAdmin(admin.ModelAdmin):
             'fields': ('related_products',)
         }),
     )
+    
+    def save_model(self, request, obj, form, change):
+        # If status is being changed to APPROVED or REJECTED, handle the logic
+        if change and 'status' in form.changed_data:
+            if obj.status in ['APPROVED', 'REJECTED']:
+                obj.processed_at = timezone.now()
+                obj.processed_by = request.user
+        
+        super().save_model(request, obj, form, change)
 
 @admin.register(ProductReview)
 class ProductReviewAdmin(admin.ModelAdmin):

@@ -2250,11 +2250,11 @@ Response:
 ]
 ```
 
-6. Create New Category (Admin Only)
+6. Create New Category
 ---------------------------------
 Endpoint: /categories/
 Method: POST
-Authentication: Required (Admin only)
+Authentication: Required
 Payload:
 ```
 {
@@ -2292,11 +2292,11 @@ Response:
 }
 ```
 
-7. Update Category (Admin Only)
+7. Update Category
 -----------------------------
 Endpoint: /categories/{id}/
 Method: PUT/PATCH
-Authentication: Required (Admin only)
+Authentication: Required (Only creator or admin)
 Payload:
 ```
 {
@@ -2334,18 +2334,18 @@ Response:
 }
 ```
 
-8. Delete Category (Admin Only)
+8. Delete Category
 -----------------------------
 Endpoint: /categories/{id}/
 Method: DELETE
-Authentication: Required (Admin only)
+Authentication: Required (Only creator or admin)
 
 Response:
 204 No Content
 
 Notes:
-- Only admin users can create, update, or delete categories
-- Regular users (vendors) can only view categories
+- Any authenticated user can create categories
+- Only the creator or admin users can update or delete categories
 - Categories support hierarchical relationships with parent-child structure
 - When creating a mega menu in the frontend, use the root_categories endpoint to get top-level categories
 - For each top-level category, you can use the subcategories endpoint to get its children
@@ -2408,10 +2408,10 @@ These endpoints allow management of category groups, which are used to organize 
      - This endpoint returns detailed information about a category group
      - All authenticated users can access this endpoint
 
-3. Create Category Group (Admin Only)
+3. Create Category Group
    - Endpoint: /api/products/category-groups/
    - Method: POST
-   - Authentication: Required (Admin only)
+   - Authentication: Required
    - Description: Create a new category group
    - Request Body:
      ```
@@ -2437,14 +2437,14 @@ These endpoints allow management of category groups, which are used to organize 
      }
      ```
    - Notes:
-     - Only admin users can create category groups
+     - Any authenticated user can create category groups
      - The slug is automatically generated from the name
      - The current user is automatically set as the creator
 
-4. Update Category Group (Admin Only)
+4. Update Category Group
    - Endpoint: /api/products/category-groups/{id}/
    - Method: PUT/PATCH
-   - Authentication: Required (Admin only)
+   - Authentication: Required (Only creator or admin)
    - Description: Update an existing category group
    - Request Body (PUT - full update):
      ```
@@ -2476,17 +2476,17 @@ These endpoints allow management of category groups, which are used to organize 
      }
      ```
    - Notes:
-     - Only admin users can update category groups
+     - Only the creator or admin users can update category groups
      - The slug is automatically updated if the name changes
 
-5. Delete Category Group (Admin Only)
+5. Delete Category Group
    - Endpoint: /api/products/category-groups/{id}/
    - Method: DELETE
-   - Authentication: Required (Admin only)
+   - Authentication: Required (Only creator or admin)
    - Description: Delete a category group
    - Response (204 No Content)
    - Notes:
-     - Only admin users can delete category groups
+     - Only the creator or admin users can delete category groups
      - Deleting a category group will not delete associated categories, but they will no longer be associated with any group
 
 6. List Categories in a Group
@@ -2570,3 +2570,133 @@ These endpoints allow management of category groups, which are used to organize 
    - Notes:
      - This endpoint requires a group_slug query parameter
      - All authenticated users can access this endpoint
+
+# Location API Endpoints
+
+These endpoints provide geographical hierarchy data (Countries, States, and Local Governments) with APIs for cascading location selection.
+
+## 1. List All Countries
+
+Retrieves a list of all available countries.
+
+- **URL**: `/api/locations/countries/`
+- **Method**: `GET`
+- **Auth Required**: No
+- **Permissions**: None (Public)
+- **URL Parameters**: None
+- **Success Response (200 OK)**:
+  ```json
+  [
+    {
+      "code": "NG",
+      "name": "Nigeria",
+      "phone_code": "234",
+      "flag": "https://flagcdn.com/ng.svg"
+    },
+    {
+      "code": "US",
+      "name": "United States of America",
+      "phone_code": "+1",
+      "flag": "https://flagcdn.com/us.svg"
+    }
+  ]
+  ```
+- **Notes**: 
+  - Returns all active countries in the system
+  - Results are paginated
+
+## 2. Get States by Country
+
+Retrieves all states/regions for a specific country.
+
+- **URL**: `/api/locations/states/by-country/{country_code}/`
+- **Method**: `GET`
+- **Auth Required**: No
+- **Permissions**: None (Public)
+- **URL Parameters**: 
+  - `country_code`: Two-letter country code (ISO 3166-1 alpha-2)
+- **Success Response (200 OK)**:
+  ```json
+  [
+    {
+      "id": 1,
+      "name": "Abia",
+      "code": "AB",
+      "country": "NG",
+      "country_name": "Nigeria"
+    },
+    {
+      "id": 2,
+      "name": "Adamawa",
+      "code": "AD",
+      "country": "NG",
+      "country_name": "Nigeria"
+    }
+  ]
+  ```
+- **Error Response (404 Not Found)**:
+  ```json
+  {
+    "message": "No states found for the country code: XX"
+  }
+  ```
+- **Notes**:
+  - Only returns active states for the specified country
+  - For Nigeria (NG), complete state data is available
+
+## 3. Get Local Governments by State
+
+Retrieves all local government areas for a specific state.
+
+- **URL**: `/api/locations/local-governments/by-state/{state_id}/`
+- **Method**: `GET`
+- **Auth Required**: No
+- **Permissions**: None (Public)
+- **URL Parameters**:
+  - `state_id`: Database ID of the state
+- **Success Response (200 OK)**:
+  ```json
+  [
+    {
+      "id": 1,
+      "name": "Aba North",
+      "code": null,
+      "state": 1,
+      "state_name": "Abia, Nigeria"
+    },
+    {
+      "id": 2,
+      "name": "Aba South",
+      "code": null,
+      "state": 1,
+      "state_name": "Abia, Nigeria"
+    }
+  ]
+  ```
+- **Error Response (404 Not Found)**:
+  ```json
+  {
+    "message": "No local governments found for the state ID: 999"
+  }
+  ```
+- **Notes**:
+  - Only returns active local governments for the specified state
+  - Complete local government data is available for Nigerian states
+
+## Data Loading Commands
+
+To populate the location database with available data, use the following management commands:
+
+1. **Load Nigeria Data**:
+   ```bash
+   python manage.py load_nigeria_data
+   ```
+   This loads all Nigerian states and local government areas.
+
+2. **Load All Countries**:
+   ```bash
+   python manage.py load_countries
+   ```
+   This loads all countries from the django-countries package.
+
+For a complete setup, run both commands in this order.

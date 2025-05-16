@@ -1,4 +1,4 @@
-from rest_framework import status, viewsets, mixins, filters
+from rest_framework import status, viewsets, mixins, filters, generics
 from rest_framework.decorators import action, api_view, parser_classes, permission_classes
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, IsAdminUser, AllowAny
@@ -9,6 +9,7 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 import json
 import base64
 from django.core.files.base import ContentFile
+from rest_framework.pagination import PageNumberPagination
 
 from .models import (
     Category,
@@ -32,7 +33,8 @@ from .serializers import (
     ProductVideoSerializer,
     ProductBrochureSerializer,
     ProductReviewSerializer,
-    ProductMediaSerializer
+    ProductMediaSerializer,
+    ProductApprovalSerializer
 )
 from django_filters.rest_framework import DjangoFilterBackend
 
@@ -40,13 +42,26 @@ from django_filters.rest_framework import DjangoFilterBackend
 class IsOwnerOrAdmin(IsAuthenticated):
     """Permission to only allow owners of an object or admins to edit it"""
     
+    def has_permission(self, request, view):
+        # First check if the user is authenticated
+        if not super().has_permission(request, view):
+            return False
+        
+        # Always allow GET/HEAD/OPTIONS for authenticated users
+        if request.method in ['GET', 'HEAD', 'OPTIONS']:
+            return True
+            
+        # For other methods (POST, PUT, PATCH, DELETE), let has_object_permission decide
+        # This is a safeguard for list endpoints - individual object permissions are checked in has_object_permission
+        return True
+    
     def has_object_permission(self, request, view, obj):
         # Read permissions are allowed to any authenticated request
         if request.method in ['GET', 'HEAD', 'OPTIONS']:
             return True
             
         # Admin can do anything
-        if request.user.is_admin:
+        if getattr(request.user, 'is_admin', False):
             return True
             
         # Check if the user owns the object
@@ -82,10 +97,10 @@ class IsAdminUserForCreate(IsAuthenticated):
 class CategoryGroupViewSet(viewsets.ModelViewSet):
     """
     ViewSet for category groups
-    Only admins can create, update, or delete category groups.
+    All authenticated users can create, update, or delete category groups they own.
     """
     queryset = CategoryGroup.objects.all()
-    permission_classes = [IsAdminUserForCreate]
+    permission_classes = [IsAuthenticated]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['name', 'description']
     ordering_fields = ['name', 'created_at']
@@ -93,12 +108,15 @@ class CategoryGroupViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         """
         Only authenticated users can list and retrieve
-        Only admins can create, update or delete category groups
+        Any authenticated user can create
+        Only the creator or admin can edit or delete
         """
         if self.action in ['list', 'retrieve']:
             self.permission_classes = [IsAuthenticated]
+        elif self.action == 'create':
+            self.permission_classes = [IsAuthenticated]
         else:
-            self.permission_classes = [IsAdminUser]
+            self.permission_classes = [IsOwnerOrAdmin]
         return super().get_permissions()
     
     def get_serializer_class(self):
@@ -122,10 +140,10 @@ class CategoryGroupViewSet(viewsets.ModelViewSet):
 class CategoryViewSet(viewsets.ModelViewSet):
     """
     ViewSet for product categories with hierarchical structure
-    Only admins can create, update, or delete categories.
+    All authenticated users can create, update, or delete categories they own.
     """
     queryset = Category.objects.all()
-    permission_classes = [IsAdminUserForCreate]
+    permission_classes = [IsAuthenticated]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter, DjangoFilterBackend]
     search_fields = ['name', 'description']
     ordering_fields = ['name', 'created_at']
@@ -134,12 +152,15 @@ class CategoryViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         """
         Only authenticated users can list and retrieve
-        Only admins can create, update or delete categories
+        Any authenticated user can create
+        Only the creator or admin can edit or delete
         """
         if self.action in ['list', 'retrieve']:
             self.permission_classes = [IsAuthenticated]
+        elif self.action == 'create':
+            self.permission_classes = [IsAuthenticated]
         else:
-            self.permission_classes = [IsAdminUser]
+            self.permission_classes = [IsOwnerOrAdmin]
         return super().get_permissions()
     
     def get_serializer_class(self):
@@ -185,9 +206,140 @@ class CategoryViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
 
+# Define custom pagination class
+class CustomPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+
+class ProductListView(generics.ListAPIView):
+    """
+    API endpoint for listing all products
+    """
+    serializer_class = ProductListSerializer
+    filter_backends = [filters.SearchFilter, DjangoFilterBackend, filters.OrderingFilter]
+    search_fields = ['title', 'keywords', 'description', 'product_type']
+    filterset_fields = ['category', 'seller', 'is_featured']
+    ordering_fields = ['created_at', 'updated_at', 'view_count']
+    ordering = ['-created_at']
+    permission_classes = [IsAuthenticated]
+    pagination_class = CustomPagination
+    
+    def get_queryset(self):
+        """
+        Filter products based on user role:
+        - Admin users can see all products
+        - Regular users can see their own products (including pending/rejected) and all approved products
+        """
+        user = self.request.user
+        
+        if user.is_admin:
+            # Admins can see all products
+            return Product.objects.all()
+        
+        # For non-admin users, show:
+        # 1. Their own products (regardless of status)
+        # 2. All approved products
+        return Product.objects.filter(
+            Q(seller=user) | Q(status='APPROVED')
+        )
+
+
+class ProductDetailView(generics.RetrieveAPIView):
+    """
+    API endpoint for retrieving a single product's details
+    """
+    queryset = Product.objects.all()
+    serializer_class = ProductDetailSerializer
+    permission_classes = [IsAuthenticated]
+    lookup_field = 'slug'
+    
+    def get_queryset(self):
+        """
+        Filter products based on user role:
+        - Admin users can see all products
+        - Regular users can see their own products (including pending/rejected) and all approved products
+        """
+        user = self.request.user
+        
+        if user.is_admin:
+            # Admins can see all products
+            return Product.objects.all()
+        
+        # For non-admin users, show:
+        # 1. Their own products (regardless of status)
+        # 2. All approved products
+        return Product.objects.filter(
+            Q(seller=user) | Q(status='APPROVED')
+        )
+    
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        
+        # Increment view count for the product (excluding seller views)
+        if instance.seller != request.user:
+            instance.view_count += 1
+            instance.save(update_fields=['view_count'])
+            
+        serializer = self.get_serializer(instance)
+        return Response(serializer.data)
+
+
 class ProductViewSet(viewsets.ModelViewSet):
     """
     ViewSet for products
+    
+    This ViewSet provides CRUD operations for products.
+    
+    list:
+        Get a list of products with pagination
+        
+    create:
+        Create a new product
+        
+        Example request body:
+        ```
+        {
+            "title": "Product Title",
+            "product_type": "Type of product",
+            "keywords": "keyword1, keyword2, keyword3",
+            "article_model_no": "ABC123",
+            "category": 1,
+            "description": "Detailed product description",
+            "specification": "Technical specifications",
+            "production_capacity": "Production capacity details",
+            "packaging_delivery": "Packaging and delivery information",
+            "benefits": "Product benefits",
+            "others": "Additional information",
+            "customer_feedback": "Customer feedback",
+            "questions_answers": "FAQs",
+            "is_active": true,
+            "is_featured": false,
+            "specifications": [
+                {
+                    "name": "Size",
+                    "value": "Large"
+                },
+                {
+                    "name": "Color",
+                    "value": "Blue"
+                }
+            ]
+        }
+        ```
+        
+    retrieve:
+        Get a single product by ID
+        
+    update:
+        Update a product (requires all fields)
+        
+    partial_update:
+        Update a product partially (only specified fields)
+        
+    destroy:
+        Delete a product
     """
     queryset = Product.objects.all()
     permission_classes = [IsAuthenticated]
@@ -201,9 +353,11 @@ class ProductViewSet(viewsets.ModelViewSet):
         Only authenticated users can list and retrieve
         Only the creator or admin can edit or delete
         """
-        if self.action in ['list', 'retrieve']:
+        if self.action in ['list', 'retrieve', 'featured', 'my_products']:
+            # Any authenticated user can list and view products
             self.permission_classes = [IsAuthenticated]
         else:
+            # Only the owner or admin can edit, update, delete
             self.permission_classes = [IsOwnerOrAdmin]
         return super().get_permissions()
     
@@ -217,16 +371,79 @@ class ProductViewSet(viewsets.ModelViewSet):
             return ProductCreateUpdateSerializer
         return ProductDetailSerializer
     
+    def get_queryset(self):
+        """
+        Filter products based on user role:
+        - Admin users can see all products
+        - Regular users can see their own products (all statuses) and approved products
+        """
+        user = self.request.user
+        
+        if user.is_admin:
+            # Admins can see all products
+            return Product.objects.all()
+        
+        # For non-admin users, show:
+        # 1. Their own products (regardless of status)
+        # 2. All approved products
+        return Product.objects.filter(
+            Q(seller=user) | Q(status='APPROVED')
+        )
+    
     def retrieve(self, request, *args, **kwargs):
         """
-        Increment view count on product retrieve
+        Retrieve a product with detailed error handling
         """
-        instance = self.get_object()
-        instance.view_count = F('view_count') + 1
-        instance.save()
-        instance.refresh_from_db()  # Refresh to get the updated value
-        serializer = self.get_serializer(instance)
-        return Response(serializer.data)
+        try:
+            # Get the product ID from the URL
+            product_id = kwargs.get('pk')
+            
+            try:
+                # First check if the product exists
+                product = Product.objects.get(pk=product_id)
+                
+                # Then check if the user should be able to see it
+                user = request.user
+                is_admin = getattr(user, 'is_admin', False)
+                is_seller = (product.seller == user)
+                is_approved = (product.status == 'APPROVED')
+                
+                # Users can see their own products or approved products
+                if not (is_admin or is_seller or is_approved):
+                    return Response(
+                        {
+                            "detail": "You do not have permission to view this product.",
+                            "debug_info": {
+                                "user_id": user.id if user else None,
+                                "seller_id": product.seller.id if product.seller else None,
+                                "is_admin": is_admin,
+                                "is_seller": is_seller,
+                                "product_status": product.status
+                            }
+                        },
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+                
+                # Increment view count only if viewer is not the seller
+                if not is_seller:
+                    product.view_count = F('view_count') + 1
+                    product.save()
+                    product.refresh_from_db()
+                
+                serializer = self.get_serializer(product)
+                return Response(serializer.data)
+                
+            except Product.DoesNotExist:
+                return Response(
+                    {"detail": f"Product with ID {product_id} does not exist."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+                
+        except Exception as e:
+            return Response(
+                {"detail": f"An error occurred: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
     
     def perform_create(self, serializer):
         """
@@ -252,12 +469,86 @@ class ProductViewSet(viewsets.ModelViewSet):
     def my_products(self, request):
         """Return only current user's products"""
         queryset = self.filter_queryset(self.get_queryset().filter(seller=request.user))
+        
+        # Add status filtering if provided in query params
+        status_param = request.query_params.get('status')
+        if status_param and status_param in ['PENDING', 'APPROVED', 'REJECTED']:
+            queryset = queryset.filter(status=status_param)
+            
         page = self.paginate_queryset(queryset)
         if page is not None:
             serializer = ProductListSerializer(page, many=True)
             return self.get_paginated_response(serializer.data)
         serializer = ProductListSerializer(queryset, many=True)
         return Response(serializer.data)
+    
+    @action(detail=False, methods=['GET'])
+    def pending_approval(self, request):
+        """Return products pending admin approval (admin only)"""
+        # Only admins can access this endpoint
+        if not request.user.is_admin:
+            return Response(
+                {"detail": "You do not have permission to view pending products."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+            
+        queryset = Product.objects.filter(status='PENDING')
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = ProductListSerializer(queryset, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=False, methods=['GET'])
+    def user_product_counts(self, request):
+        """Return counts of the user's pending and rejected products for dashboard display"""
+        user = request.user
+        
+        # Get counts for the current user's products
+        pending_count = Product.objects.filter(seller=user, status='PENDING').count()
+        rejected_count = Product.objects.filter(seller=user, status='REJECTED').count()
+        
+        return Response({
+            "pending_count": pending_count,
+            "rejected_count": rejected_count
+        })
+    
+    @action(detail=True, methods=['GET'])
+    def check_visibility(self, request, pk=None):
+        """Debug endpoint to check if a user can see a product and why"""
+        try:
+            product = Product.objects.get(pk=pk)
+            user = request.user
+            
+            is_admin = getattr(user, 'is_admin', False)
+            is_seller = (product.seller == user)
+            is_approved = (product.status == 'APPROVED')
+            can_view = is_admin or is_seller or is_approved
+            
+            return Response({
+                "product_id": product.id,
+                "product_title": product.title,
+                "product_status": product.status,
+                "user_id": user.id,
+                "seller_id": product.seller.id if product.seller else None,
+                "is_admin": is_admin,
+                "is_seller": is_seller,
+                "is_approved": is_approved,
+                "can_view": can_view,
+                "reason": "You can view this product because " + (
+                    "you are an admin" if is_admin else
+                    "you are the seller" if is_seller else
+                    "it is approved" if is_approved else
+                    "VISIBILITY ERROR - you should not be able to see this"
+                )
+            })
+            
+        except Product.DoesNotExist:
+            return Response(
+                {"detail": f"Product with ID {pk} does not exist."},
+                status=status.HTTP_404_NOT_FOUND
+            )
 
 
 class ProductImageViewSet(viewsets.ModelViewSet):
@@ -495,6 +786,50 @@ class RelatedProductViewSet(mixins.CreateModelMixin,
 class ProductMediaViewSet(viewsets.ModelViewSet):
     """
     ViewSet for product media (images and videos)
+    
+    This ViewSet provides endpoints to manage images and videos for products.
+    
+    list:
+        Get a list of media items for a product or all media if no product_pk is provided
+        
+    create:
+        Create a new media item
+        
+        Example request body:
+        ```
+        {
+            "file": <file>, # For multipart/form-data
+            "media_type": "image", # or "video"
+            "title": "Product image title",
+            "is_primary": true # Optional, only for images
+        }
+        ```
+        
+        For JSON requests with base64 encoded files:
+        ```
+        {
+            "file": "base64_encoded_file_content",
+            "filename": "image.jpg",
+            "media_type": "image", # or "video"
+            "title": "Product image title",
+            "is_primary": true # Optional, only for images
+        }
+        ```
+        
+    retrieve:
+        Get a single media item by ID
+        
+    update:
+        Update a media item
+        
+    partial_update:
+        Update a media item partially
+        
+    destroy:
+        Delete a media item
+        
+    set_primary:
+        Set an image as the primary image for a product
     """
     queryset = ProductMedia.objects.all()
     serializer_class = ProductMediaSerializer
@@ -601,31 +936,67 @@ class ProductMediaViewSet(viewsets.ModelViewSet):
 @parser_classes([MultiPartParser, FormParser, JSONParser])
 @permission_classes([IsAuthenticated])
 def create_product_with_media(request):
-    """Create a product with images, videos, and brochures in a single request using the unified media system.
-    Supports both multipart/form-data and JSON requests.
+    """
+    Create a product with associated media in a single request.
     
-    For multipart/form-data requests:
-    - product_data: JSON string with product details
-    - images: List of image files
-    - videos: List of video files
-    - video_titles: List of titles for videos (optional)
-    - brochures: List of brochure files
-    - brochure_titles: List of titles for brochures (optional)
+    This endpoint accepts multipart/form-data or application/json content types.
     
-    For JSON requests:
-    - product_data: Object with product details
-    - media_items: Array of objects with the following structure:
-        {
-            "media_type": "image" or "video",
-            "base64_data": "data:image/jpeg;base64,/9j/4AAQSkZ...",
-            "title": "Optional title",
-            "is_primary": true/false (Optional, only for images)
-        }
-    - brochure_items: Array of objects with the following structure:
-        {
-            "base64_data": "data:application/pdf;base64,JVBERi0x...",
-            "title": "Optional title"
-        }
+    For multipart/form-data, the payload should have the following structure:
+    - product_data (JSON string): The product data
+    - media_files (files): The media files to upload
+    
+    For application/json, the payload should have the following structure:
+    ```
+    {
+        "product": {
+            "title": "Product Title",
+            "product_type": "Type of product",
+            "keywords": "keyword1, keyword2, keyword3",
+            "article_model_no": "ABC123",
+            "category": 1,
+            "description": "Detailed product description",
+            "specification": "Technical specifications",
+            "production_capacity": "Production capacity details",
+            "packaging_delivery": "Packaging and delivery information",
+            "benefits": "Product benefits",
+            "others": "Additional information",
+            "customer_feedback": "Customer feedback",
+            "questions_answers": "FAQs",
+            "is_active": true,
+            "is_featured": false,
+            "specifications": [
+                {
+                    "name": "Size",
+                    "value": "Large"
+                },
+                {
+                    "name": "Color",
+                    "value": "Blue"
+                }
+            ]
+        },
+        "media": [
+            {
+                "file": "base64_encoded_file_content",
+                "filename": "image1.jpg",
+                "media_type": "image",
+                "title": "Primary Image",
+                "is_primary": true
+            },
+            {
+                "file": "base64_encoded_file_content",
+                "filename": "video1.mp4",
+                "media_type": "video",
+                "title": "Product Demo Video"
+            }
+        ]
+    }
+    ```
+    
+    Returns:
+        201 Created - Product and media created successfully
+        400 Bad Request - Invalid data provided
+        401 Unauthorized - User not authenticated
     """
     
     try:
@@ -656,11 +1027,19 @@ def create_product_with_media(request):
             )
             
             if product_serializer.is_valid():
-                # For non-admin users, make sure seller is set even if validation doesn't require it
+                # For non-admin users, set pending status and make sure seller is set
                 if not request.user.is_admin:
-                    product = product_serializer.save(seller=request.user)
+                    product = product_serializer.save(seller=request.user, status='PENDING')
                 else:
-                    product = product_serializer.save()
+                    # Admins can create products with APPROVED status directly
+                    status_value = product_data.get('status', 'PENDING')
+                    product = product_serializer.save(status=status_value)
+                    
+                    # If admin approves immediately, set processed info
+                    if status_value == 'APPROVED':
+                        product.processed_at = timezone.now()
+                        product.processed_by = request.user
+                        product.save()
                 
                 # For JSON requests, we expect media data to be in a specific format
                 # Each media item should have a 'base64_data', 'media_type', and optionally 'title' and 'is_primary'
@@ -778,11 +1157,19 @@ def create_product_with_media(request):
             )
             
             if product_serializer.is_valid():
-                # For non-admin users, make sure seller is set even if validation doesn't require it
+                # For non-admin users, set pending status and make sure seller is set
                 if not request.user.is_admin:
-                    product = product_serializer.save(seller=request.user)
+                    product = product_serializer.save(seller=request.user, status='PENDING')
                 else:
-                    product = product_serializer.save()
+                    # Admins can create products with APPROVED status directly
+                    status_value = product_data.get('status', 'PENDING')
+                    product = product_serializer.save(status=status_value)
+                    
+                    # If admin approves immediately, set processed info
+                    if status_value == 'APPROVED':
+                        product.processed_at = timezone.now()
+                        product.processed_by = request.user
+                        product.save()
                 
                 # Process images using the unified ProductMedia model
                 images = request.FILES.getlist('images')
@@ -860,4 +1247,56 @@ def user_videos(request, user_id=None):
     
     # Return the video data
     serializer = ProductMediaSerializer(videos, many=True)
-    return Response(serializer.data) 
+    return Response(serializer.data)
+
+
+class ProductApprovalView(generics.UpdateAPIView):
+    """
+    API endpoint for admins to approve or reject products
+    """
+    queryset = Product.objects.filter(status='PENDING')
+    serializer_class = ProductApprovalSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        return context
+    
+    def perform_update(self, serializer):
+        product = serializer.save()
+        
+        # Send notification email to the seller (if desired)
+        # status = product.status
+        # if status in ['APPROVED', 'REJECTED']:
+        #     self.send_status_notification(product, status)
+    
+    # def send_status_notification(self, product, status):
+    #     from django.conf import settings
+    #     from django.core.mail import send_mail
+    #     
+    #     subject = f"Your Product Has Been {status.title()}"
+    #     
+    #     if status == 'APPROVED':
+    #         message = f"""
+    #         Congratulations!
+    #         
+    #         Your product "{product.title}" has been approved and is now live on our platform.
+    #         
+    #         Regards,
+    #         The Atlas Team
+    #         """
+    #     else:
+    #         message = f"""
+    #         We regret to inform you that your product "{product.title}" has been rejected.
+    #         
+    #         Reason: {product.rejection_reason}
+    #         
+    #         Please make the necessary changes and resubmit your product.
+    #         
+    #         Regards,
+    #         The Atlas Team
+    #         """
+    #     
+    #     from_email = settings.DEFAULT_FROM_EMAIL
+    #     recipient_list = [product.seller.email]
+    #     send_mail(subject, message, from_email, recipient_list, fail_silently=True) 

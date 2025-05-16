@@ -153,6 +153,13 @@ class Product(models.Model):
     """
     Main product model with all details from the form
     """
+    # Status choices for product approval
+    STATUS_CHOICES = [
+        ('PENDING', 'Pending'),
+        ('APPROVED', 'Approved'),
+        ('REJECTED', 'Rejected'),
+    ]
+    
     # Basic info
     title = models.CharField(max_length=255)
     slug = models.SlugField(max_length=280, unique=True, blank=True)
@@ -176,6 +183,18 @@ class Product(models.Model):
     # Relations
     seller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='products')
     related_products = models.ManyToManyField('self', blank=True, symmetrical=False, related_name='related_to')
+    
+    # Approval fields
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='PENDING')
+    rejection_reason = models.TextField(blank=True, null=True)
+    processed_at = models.DateTimeField(blank=True, null=True)
+    processed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, 
+        on_delete=models.SET_NULL, 
+        related_name='processed_products',
+        blank=True, 
+        null=True
+    )
     
     # Meta data
     is_active = models.BooleanField(default=True)

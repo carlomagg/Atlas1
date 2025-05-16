@@ -132,8 +132,8 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
                   'country', 'phone_number', 'business_type', 'is_email_verified',
                   'is_active', 'date_joined', 'last_login', 'is_agent', 'is_agent_active',
                   'agent_approved_at', 'business_verification_status', 'business_verified_at',
-                  'profile_image', 'profile_image_url', 'backup_email', 'alternative_email', 
-                  'department', 'social_media_contact', 'position')
+                  'profile_image', 'profile_image_url', 'website', 'member_status', 'backup_email', 
+                  'alternative_email', 'department', 'social_media_contact', 'position')
         read_only_fields = ('id', 'email', 'atlas_id', 'date_joined', 'last_login',
                            'is_agent', 'is_agent_active', 'agent_approved_at',
                            'business_verification_status', 'business_verified_at',
@@ -199,7 +199,7 @@ class PublicUserSerializer(CountryFieldMixin, serializers.ModelSerializer):
         fields = ('id', 'atlas_id', 'full_name', 'company_name', 'country', 
                  'business_type', 'is_agent', 'is_agent_active', 
                  'business_verification_status', 'profile_image_url',
-                 'phone_number', 'email', 'address')
+                 'phone_number', 'email', 'address', 'website')
         read_only_fields = fields  # All fields are read-only for public access
     
     def get_profile_image_url(self, obj):
@@ -237,7 +237,7 @@ class UpdateUserSerializer(UserSerializer):
     """
     class Meta(UserSerializer.Meta):
         fields = ('title', 'full_name', 'company_name', 'country', 'phone_number', 
-                 'business_type', 'profile_image', 'backup_email', 'alternative_email',
+                 'business_type', 'profile_image', 'website', 'backup_email', 'alternative_email',
                  'department', 'social_media_contact', 'position')
         read_only_fields = ()
 

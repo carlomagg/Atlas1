@@ -62,6 +62,7 @@ INSTALLED_APPS = [
     'accounts',
     'admin_portal',
     'products',
+    'locations',
 ]
 
 MIDDLEWARE = [

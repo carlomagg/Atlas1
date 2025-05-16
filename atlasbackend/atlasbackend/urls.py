@@ -15,9 +15,10 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
-from django.urls import path, include
+from django.urls import path, include, re_path
 from django.conf import settings
 from django.conf.urls.static import static
+from rest_framework import permissions
 
 # Customize the admin site - only changing the title
 admin.site.site_header = "Atlas Admin"
@@ -29,6 +30,7 @@ urlpatterns = [
     path('api/auth/', include('accounts.urls')),
     path('api/admin/', include('admin_portal.urls')),
     path('api/products/', include('products.urls')),
+    path('api/locations/', include('locations.urls')),
 ]
 
 # Serve media files in development mode

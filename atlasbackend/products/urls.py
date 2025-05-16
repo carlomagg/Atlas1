@@ -6,7 +6,7 @@ from . import views
 router = DefaultRouter()
 router.register(r'category-groups', views.CategoryGroupViewSet)
 router.register(r'categories', views.CategoryViewSet)
-router.register(r'products', views.ProductViewSet)
+router.register(r'products', views.ProductViewSet, basename='products')
 router.register(r'media', views.ProductMediaViewSet, basename='global-product-media')
 
 # Nested routes for product resources
@@ -27,10 +27,59 @@ category_groups_router.register(r'categories', views.CategoryViewSet, basename='
 app_name = 'products'
 
 urlpatterns = [
+    # Direct access to ProductViewSet CRUD operations by ID (highest priority)
+    path('<int:pk>/', views.ProductViewSet.as_view({
+        'get': 'retrieve',
+        'put': 'update',
+        'patch': 'partial_update',
+        'delete': 'destroy'
+    }), name='product-detail-by-id'),
+    
+    # Create product endpoint
+    path('', views.ProductViewSet.as_view({'post': 'create'}), name='product-create'),
+    
+    # Direct access to nested resources
+    path('<int:product_pk>/reviews/', views.ProductReviewViewSet.as_view({'get': 'list', 'post': 'create'}), name='product-reviews-list'),
+    path('<int:product_pk>/reviews/<int:pk>/', views.ProductReviewViewSet.as_view({
+        'get': 'retrieve',
+        'put': 'update',
+        'patch': 'partial_update',
+        'delete': 'destroy'
+    }), name='product-reviews-detail'),
+    
+    path('<int:product_pk>/media/', views.ProductMediaViewSet.as_view({'get': 'list', 'post': 'create'}), name='product-media-list'),
+    path('<int:product_pk>/media/<int:pk>/', views.ProductMediaViewSet.as_view({
+        'get': 'retrieve',
+        'put': 'update',
+        'patch': 'partial_update',
+        'delete': 'destroy'
+    }), name='product-media-detail'),
+    path('<int:product_pk>/media/<int:pk>/set_primary/', views.ProductMediaViewSet.as_view({'post': 'set_primary'}), name='product-media-set-primary'),
+    
+    # Direct access to ProductViewSet actions 
+    path('my-products/', views.ProductViewSet.as_view({'get': 'my_products'}), name='my-products'),
+    path('featured/', views.ProductViewSet.as_view({'get': 'featured'}), name='featured-products'),
+    path('pending-approval/', views.ProductViewSet.as_view({'get': 'pending_approval'}), name='pending-approval'),
+    path('user-product-counts/', views.ProductViewSet.as_view({'get': 'user_product_counts'}), name='user-product-counts'),
+    path('<int:pk>/check-visibility/', views.ProductViewSet.as_view({'get': 'check_visibility'}), name='check-visibility'),
+    
+    # Product listings and details
+    path('list/', views.ProductListView.as_view(), name='product-list'),
+    path('detail/<slug:slug>/', views.ProductDetailView.as_view(), name='product-detail'),
+    
+    # Product approval
+    path('approve/<int:pk>/', views.ProductApprovalView.as_view(), name='product-approval'),
+    
+    # Custom product endpoints
+    path('create-product-with-media/', views.create_product_with_media, name='create-product-with-media'),
+    path('create-with-media/', views.create_product_with_media, name='create-product-with-media-alt'),
+    
+    # Video endpoints
+    path('user-videos/', views.user_videos, name='user-videos'),
+    path('user-videos/<int:user_id>/', views.user_videos, name='user-videos-by-id'),
+    
+    # Include router URLs after explicit patterns to avoid conflicts
     path('', include(router.urls)),
     path('', include(products_router.urls)),
     path('', include(category_groups_router.urls)),
-    path('create-product-with-media/', views.create_product_with_media, name='create-product-with-media'),
-    path('user-videos/', views.user_videos, name='user-videos'),
-    path('user-videos/<int:user_id>/', views.user_videos, name='user-videos-by-id'),
 ] 

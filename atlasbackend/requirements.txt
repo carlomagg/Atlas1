@@ -17,6 +17,7 @@ drf-nested-routers==0.94.1
 filelock==3.17.0
 git-filter-repo==2.47.0
 idna==3.10
+inflection==0.5.1
 packaging==24.2
 phonenumbers==9.0.3
 pillow==11.2.1
@@ -25,11 +26,14 @@ platformdirs==4.3.6
 PyJWT==2.9.0
 pyodbc==5.2.0
 python-dotenv==1.0.1
+pytz==2025.2
+PyYAML==6.0.2
 requests==2.32.3
 setuptools==75.8.0
 six==1.17.0
 sqlparse==0.5.3
 typing_extensions==4.13.2
 tzdata==2025.2
+uritemplate==4.1.1
 urllib3==2.4.0
 virtualenv==20.29.1

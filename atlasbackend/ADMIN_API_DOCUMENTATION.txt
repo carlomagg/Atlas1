@@ -902,14 +902,17 @@ Category groups are managed through the standard API endpoints documented in the
 Admin users have the following permissions for category groups:
 
 - Create new category groups: POST /api/products/category-groups/
-- Update existing category groups: PUT/PATCH /api/products/category-groups/{id}/
-- Delete category groups: DELETE /api/products/category-groups/{id}/
+- Update any category group: PUT/PATCH /api/products/category-groups/{id}/
+- Delete any category group: DELETE /api/products/category-groups/{id}/
 
-Regular users can only list and view category groups but cannot modify them.
+Regular users also have the ability to:
+- Create their own category groups: POST /api/products/category-groups/
+- Update category groups they created: PUT/PATCH /api/products/category-groups/{id}/
+- Delete category groups they created: DELETE /api/products/category-groups/{id}/
 
-When creating or updating category groups, the admin user will automatically be set as the creator.
+When creating or updating category groups, the user will automatically be set as the creator.
 
-Example of creating a category group (Admin only):
+Example of creating a category group:
 ```
 POST /api/products/category-groups/
 {
@@ -918,7 +921,7 @@ POST /api/products/category-groups/
 }
 ```
 
-Example of updating a category group (Admin only):
+Example of updating a category group:
 ```
 PATCH /api/products/category-groups/{id}/
 {
@@ -932,13 +935,17 @@ Similar to category groups, categories are managed through the standard API endp
 Admin users have the following permissions for categories:
 
 - Create new categories: POST /api/products/categories/
-- Update existing categories: PUT/PATCH /api/products/categories/{id}/
-- Delete categories: DELETE /api/products/categories/{id}/
+- Update any category: PUT/PATCH /api/products/categories/{id}/
+- Delete any category: DELETE /api/products/categories/{id}/
 - Assign categories to category groups
 
-Regular users can only list and view categories but cannot modify them.
+Regular users also have the ability to:
+- Create their own categories: POST /api/products/categories/
+- Update categories they created: PUT/PATCH /api/products/categories/{id}/
+- Delete categories they created: DELETE /api/products/categories/{id}/
+- Assign their categories to any category group
 
-Example of creating a category and assigning it to a group (Admin only):
+Example of creating a category and assigning it to a group:
 ```
 POST /api/products/categories/
 {
@@ -949,11 +956,58 @@ POST /api/products/categories/
 }
 ```
 
-Example of updating a category (Admin only):
+Example of updating a category:
 ```
 PATCH /api/products/categories/{id}/
 {
   "name": "Drilling Machinery",
   "group": 2
 }
-``` 
+```
+
+# Location Management
+
+This section covers the management of geographical data (Countries, States, and Local Governments).
+
+## Data Loading
+
+The system provides two management commands for loading location data:
+
+### Loading Nigeria Data
+
+This command loads Nigeria's states and local government areas (773 LGAs across 37 states):
+
+```bash
+python manage.py load_nigeria_data
+```
+
+Sample output:
+```
+Created country: Nigeria
+Created 37 states and 773 local governments for Nigeria
+```
+
+### Loading Countries Data
+
+This command loads all countries from the django-countries package:
+
+```bash
+python manage.py load_countries
+```
+
+Sample output:
+```
+Created 248 countries
+```
+
+For a complete setup, run both commands in this order.
+
+## Location API Endpoints
+
+These publicly accessible endpoints provide geographical hierarchy data:
+
+- List all countries: `/api/locations/countries/`
+- Get states by country: `/api/locations/states/by-country/{country_code}/`
+- Get local governments by state: `/api/locations/local-governments/by-state/{state_id}/`
+
+For detailed API documentation, refer to the main API Documentation. 
