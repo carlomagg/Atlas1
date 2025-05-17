@@ -14,9 +14,14 @@ RUN apt-get update && apt-get install -y \
 COPY requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
 
-# Copy project files (everything in this subfolder)
+# Copy all app files
 COPY . .
+
+# Add entrypoint script
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod +x /entrypoint.sh
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "python manage.py collectstatic --noinput && gunicorn atlasbackend.wsgi:application --bind 0.0.0.0:8000"]
+# Run entrypoint script on container start
+ENTRYPOINT ["/entrypoint.sh"]
