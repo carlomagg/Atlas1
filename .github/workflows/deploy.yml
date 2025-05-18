@@ -47,3 +47,4 @@ jobs:
               -p 8000:8000 \
               --name atlas-backend \
               irondijonathan/atlas-backend:latest
+              
