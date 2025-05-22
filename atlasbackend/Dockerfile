@@ -23,5 +23,6 @@ RUN chmod +x /entrypoint.sh
 
 EXPOSE 8000
 
+
 # Run entrypoint script on container start
 ENTRYPOINT ["/entrypoint.sh"]
