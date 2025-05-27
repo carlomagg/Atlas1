@@ -1,0 +1,3043 @@
+##################################################
+# ATLAS BACKEND API DOCUMENTATION
+##################################################
+
+## IMPORTANT NOTICE ABOUT MEDIA UPLOADS
+The unified ProductMedia system is now the preferred way to handle all image and video uploads. 
+The endpoints under `/products/{id}/media/` and `/media/` should be used for all new media uploads.
+
+The separate `/products/{id}/images/` and `/products/{id}/videos/` endpoints are deprecated and 
+will be removed in a future update. They are currently maintained for backward compatibility only.
+
+##################################################
+
+Base URL: http://localhost:8000/api/auth/
+
+REGISTRATION FLOW
+----------------
+
+1. Initial Registration (Step 1: Email Submission)
+------------------------------------------------
+Endpoint: /register/initial/
+Method: POST
+Payload:
+{
+    "email": "test@example.com"
+}
+
+Response:
+{
+    "message": "OTP sent successfully"
+}
+
+
+2. Verify OTP (Step 2)
+----------------------
+Endpoint: /register/verify-otp/
+Method: POST
+Payload:
+{
+    "email": "test@example.com",
+    "otp": "1234"  // 4-digit OTP received in email
+}
+
+Response:
+{
+    "message": "Email verified successfully",
+    "email": "test@example.com"
+}
+
+
+3. Complete Registration (Step 3)
+--------------------------------
+Endpoint: /register/complete/
+Method: POST
+Payload:
+{
+    "email": "test@example.com",
+    "password": "StrongPass123!",
+    "confirm_password": "StrongPass123!",
+    "title": "MR",           // Options: "MR", "MRS", "MS", "DR"
+    "full_name": "John Doe",
+    "company_name": "Test Company",
+    "country": "NG",         // Country code (ISO 3166-1 alpha-2)
+    "phone_number": "+2348012345678",  // International format with country code
+    "business_type": "RETAILER/SERVICE_PROVIDER" // Options: "ASSOCIATION", "RETAILER/SERVICE_PROVIDER", "MANUFACTURER", "DISTRIBUTOR"
+}
+
+Response:
+{
+    "message": "Registration completed successfully"
+}
+
+
+4. Resend OTP (If needed)
+-------------------------
+Endpoint: /register/resend-otp/
+Method: POST
+Payload:
+{
+    "email": "test@example.com"
+}
+
+Response:
+{
+    "message": "New OTP sent successfully"
+}
+
+
+LOGIN AND TOKEN MANAGEMENT
+-------------------------
+
+1. Login
+--------
+Endpoint: /login/
+Method: POST
+Payload:
+{
+    "email": "test@example.com",
+    "password": "StrongPass123!"
+}
+
+Response:
+{
+    "refresh": "your_refresh_token",
+    "access": "your_access_token",
+    "user": {
+        "email": "test@example.com",
+        "full_name": "John Doe",
+        "company_name": "Test Company",
+        "business_type": "RETAILER/SERVICE_PROVIDER",
+        "is_agent": true,
+        "is_agent_active": true,
+        "agent_approved_at": "2023-06-22T11:45:23Z"
+    }
+}
+
+
+2. Logout
+--------
+Endpoint: /logout/
+Method: POST
+Authentication: Required (Bearer Token)
+Payload:
+{
+    "refresh": "your_refresh_token"
+}
+
+Response:
+{
+    "message": "Logout successful"
+}
+
+
+3. Refresh Token
+---------------
+Endpoint: /token/refresh/
+Method: POST
+Payload:
+{
+    "refresh": "your_refresh_token"
+}
+
+Response:
+{
+    "access": "new_access_token"
+}
+
+
+PASSWORD RESET FLOW
+------------------
+
+1. Forgot Password (Request Password Reset)
+------------------------------------------
+Endpoint: /forgot-password/
+Method: POST
+Payload:
+{
+    "email": "test@example.com"
+}
+
+Response:
+{
+    "message": "If your email is registered, you will receive a password reset OTP"
+}
+
+
+2. Verify Forgot Password OTP
+----------------------------
+Endpoint: /verify-forgot-password-otp/
+Method: POST
+Payload:
+{
+    "email": "test@example.com",
+    "otp": "1234"  // 4-digit OTP received in email
+}
+
+Response:
+{
+    "message": "OTP verified successfully"
+}
+
+
+3. Reset Password
+---------------
+Endpoint: /reset-password/
+Method: POST
+Payload:
+{
+    "new_password": "NewStrongPass123!",
+    "confirm_password": "NewStrongPass123!"
+}
+
+Response:
+{
+    "message": "Password reset successful"
+}
+
+
+3. Change Password (For Authenticated Users)
+------------------------------------------
+Endpoint: /change-password/
+Method: POST
+Authentication: Required (Bearer Token)
+Payload:
+{
+    "old_password": "CurrentPassword123!",
+    "new_password": "NewStrongPass123!",
+    "confirm_password": "NewStrongPass123!"
+}
+
+Response:
+{
+    "message": "Password changed successfully"
+}
+
+
+ADDITIONAL INFORMATION
+---------------------
+
+1. Phone Number Formats:
+   - Must start with '+' followed by country code
+   - Examples:
+     * US/Canada: "+12125552368"
+     * UK: "+442071234567"
+     * Nigeria: "+2348012345678"
+     * India: "+919876543210"
+
+2. Business Type Options:
+   - "ASSOCIATION"
+   - "RETAILER/SERVICE_PROVIDER"
+   - "MANUFACTURER" (Manufacturer/Importer)
+   - "DISTRIBUTOR" (Distributor/Wholesaler)
+
+3. Title Options:
+   - "MR" (Mr)
+   - "MRS" (Mrs)
+   - "MS" (Ms)
+   - "DR" (Dr)
+
+4. Password Requirements:
+   - Minimum 8 characters
+   - Cannot be too common
+   - Cannot be entirely numeric
+   - Cannot be similar to personal information
+
+5. OTP Validity:
+   - OTP is a 4-digit code
+   - OTP expires after 10 minutes
+   - New OTP can be requested using the resend-otp endpoint
+
+6. Authentication:
+   - After login, use the access token in the Authorization header:
+     Authorization: Bearer your_access_token
+   - Access token expires in 60 minutes
+   - Refresh token expires in 24 hours
+
+USER MANAGEMENT (ADMIN ONLY)
+--------------------------
+
+1. List All Users
+---------------
+Endpoint: /api/auth/users/
+Method: GET
+Authentication: Required (Admin only)
+Query Parameters (optional):
+- business_type: Filter users by business type (e.g. "RETAILER/SERVICE_PROVIDER")
+- is_active: Filter by active status ("true" or "false")
+
+Response:
+[
+    {
+        "id": 1,
+        "email": "user1@example.com",
+        "title": "MR",
+        "full_name": "John Doe",
+        "company_name": "Company A",
+        "country": "US",
+        "phone_number": "+12125552368",
+        "business_type": "RETAILER/SERVICE_PROVIDER",
+        "is_email_verified": true,
+        "is_active": true,
+        "date_joined": "2023-05-01T10:00:00Z",
+        "last_login": "2023-05-10T15:30:00Z",
+        "is_agent": true,
+        "is_agent_active": true,
+        "agent_approved_at": "2023-06-22T11:45:23Z"
+    },
+    {
+        "id": 2,
+        "email": "user2@example.com",
+        ...
+    }
+]
+
+2. Get Single User
+---------------
+Endpoint: /api/auth/users/{user_id}/
+Method: GET
+Authentication: Required (Admin only)
+
+Response:
+{
+    "id": 1,
+    "email": "user1@example.com",
+    "title": "MR",
+    "full_name": "John Doe",
+    "company_name": "Company A",
+    "country": "US",
+    "phone_number": "+12125552368",
+    "business_type": "RETAILER/SERVICE_PROVIDER",
+    "is_email_verified": true,
+    "is_active": true,
+    "date_joined": "2023-05-01T10:00:00Z",
+    "last_login": "2023-05-10T15:30:00Z",
+    "is_agent": true,
+    "is_agent_active": true,
+    "agent_approved_at": "2023-06-22T11:45:23Z"
+}
+
+3. Update User
+------------
+Endpoint: /api/auth/users/{user_id}/
+Method: PUT/PATCH
+Authentication: Required (Admin only)
+Payload (all fields optional):
+{
+    "title": "MRS",
+    "full_name": "Jane Doe",
+    "company_name": "Company B",
+    "country": "UK",
+    "phone_number": "+442071234567",
+    "business_type": "MANUFACTURER",
+    "is_email_verified": true,
+    "is_active": true
+}
+
+Response:
+{
+    "id": 1,
+    "email": "user1@example.com",
+    "title": "MRS",
+    "full_name": "Jane Doe",
+    "company_name": "Company B",
+    "country": "UK",
+    "phone_number": "+442071234567",
+    "business_type": "MANUFACTURER",
+    "is_email_verified": true,
+    "is_active": true,
+    "date_joined": "2023-05-01T10:00:00Z",
+    "last_login": "2023-05-10T15:30:00Z",
+    "is_agent": true,
+    "is_agent_active": true,
+    "agent_approved_at": "2023-06-22T11:45:23Z"
+}
+
+4. Delete User (Soft Delete)
+-------------------------
+Endpoint: /api/auth/users/{user_id}/
+Method: DELETE
+Authentication: Required (Admin only)
+
+Response:
+204 No Content
+
+Note: This performs a soft delete by setting is_active to false rather than actually removing the user from the database.
+
+=== Agent APIs ===
+
+1. Submit Agent Application
+   - Endpoint: /api/auth/agents/apply/
+   - Method: POST
+   - Authentication: Required
+   - Description: Allow logged-in users to submit an application to become an agent
+   - Request Body:
+     ```
+     {
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",  // Options: DRIVERS_LICENSE, NIN, VOTERS_CARD, INTERNATIONAL_PASSPORT
+       "id_number": "DL12345678",
+       "id_document": <file>  // Optional, file upload
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",
+       "id_number": "DL12345678",
+       "id_document": "agent_documents/document.pdf",
+       "status": "PENDING",
+       "submitted_at": "2023-06-20T10:30:45Z",
+       "updated_at": "2023-06-20T10:30:45Z"
+     }
+     ```
+
+2. List Agent Applications
+   - Endpoint: /api/auth/agents/applications/
+   - Method: GET
+   - Authentication: Required
+   - Description: 
+     - For regular users: List their own agent applications
+     - For agents: List applications they created
+     - For admins: List all agent applications
+   - Query Parameters: 
+     - search: Search applications by name, email, or status
+     - ordering: Order results by submitted_at, updated_at, processed_at, status
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "user_email": "user@example.com",
+         "user_full_name": "Jane Smith",
+         "first_name": "John",
+         "last_name": "Doe",
+         "phone_number": "+2348012345678",
+         "email": "john@example.com",
+         "status": "PENDING",
+         "submitted_at": "2023-06-20T10:30:45Z",
+         "updated_at": "2023-06-20T10:30:45Z",
+         "processed_at": null,
+         "created_by_email": "admin@example.com",
+         "processed_by_email": null
+       }
+     ]
+     ```
+
+3. Get Agent Application Details
+   - Endpoint: /api/auth/agents/applications/{id}/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get the details of a specific agent application
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",
+       "id_number": "DL12345678",
+       "id_document": "agent_documents/document.pdf",
+       "status": "PENDING",
+       "submitted_at": "2023-06-20T10:30:45Z",
+       "updated_at": "2023-06-20T10:30:45Z",
+       "rejection_reason": null
+     }
+     ```
+
+4. Respond to Agent Application (Admin Only)
+   - Endpoint: /api/auth/agents/applications/{id}/respond/
+   - Method: PUT
+   - Authentication: Required (Admin only)
+   - Description: Approve or reject an agent application
+   - Request Body:
+     ```
+     {
+       "status": "APPROVED"  // Options: APPROVED, REJECTED
+       "rejection_reason": "Some reason"  // Required if status is REJECTED
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "status": "APPROVED",
+       "rejection_reason": null
+     }
+     ```
+
+5. List All Agents
+   - Endpoint: /api/auth/agents/list/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get a list of all active agents with detailed information
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "email": "agent@example.com",
+         "atlas_id": "ATL123456",
+         "title": "MR",
+         "full_name": "John Agent",
+         "company_name": "Agent Company",
+         "country": "NG",
+         "phone_number": "+2348012345678",
+         "business_type": "RETAILER/SERVICE_PROVIDER",
+         "is_email_verified": true,
+         "is_active": true,
+         "date_joined": "2023-05-15T09:23:17Z",
+         "last_login": "2023-06-20T14:50:32Z",
+         "is_agent": true,
+         "is_agent_active": true,
+         "agent_approved_at": "2023-06-22T11:45:23Z",
+         "agent_application_details": {
+           "id": 5,
+           "first_name": "John",
+           "last_name": "Agent",
+           "phone_number": "+2348012345678",
+           "email": "john@example.com",
+           "address": "123 Main Street, Lagos, Nigeria",
+           "bank_name": "First Bank",
+           "account_number": "1234567890",
+           "id_type": "DRIVERS_LICENSE",
+           "id_number": "DL12345678",
+           "id_document": "/media/agent_documents/document.pdf",
+           "submitted_at": "2023-06-20T10:30:45Z",
+           "processed_at": "2023-06-21T15:20:30Z",
+           "processed_by": "admin@example.com",
+           "created_by": "admin@example.com"
+         }
+       }
+     ]
+     ```
+
+6. Get Single Agent Details
+   - Endpoint: /api/auth/agents/{id}/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get detailed information about a specific agent
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "email": "agent@example.com",
+       "atlas_id": "ATL123456",
+       "title": "MR",
+       "full_name": "John Agent",
+       "company_name": "Agent Company",
+       "country": "NG",
+       "phone_number": "+2348012345678",
+       "business_type": "RETAILER/SERVICE_PROVIDER",
+       "is_email_verified": true,
+       "is_active": true,
+       "date_joined": "2023-05-15T09:23:17Z",
+       "last_login": "2023-06-20T14:50:32Z",
+       "is_agent": true,
+       "is_agent_active": true,
+       "agent_approved_at": "2023-06-22T11:45:23Z",
+       "agent_application_details": {
+         "id": 5,
+         "first_name": "John",
+         "last_name": "Agent",
+         "phone_number": "+2348012345678",
+         "email": "john@example.com",
+         "address": "123 Main Street, Lagos, Nigeria",
+         "bank_name": "First Bank",
+         "account_number": "1234567890",
+         "id_type": "DRIVERS_LICENSE",
+         "id_number": "DL12345678",
+         "id_document": "/media/agent_documents/document.pdf",
+         "submitted_at": "2023-06-20T10:30:45Z",
+         "processed_at": "2023-06-21T15:20:30Z",
+         "processed_by": "admin@example.com",
+         "created_by": "admin@example.com"
+       }
+     }
+     ```
+
+7. Submit Agent Application on Behalf of User (Admin/Agent Only)
+   - Endpoint: /api/auth/agents/admin-apply/
+   - Method: POST
+   - Authentication: Required (Admin or Active Agent)
+   - Description: Allow admins or active agents to submit an application on behalf of another user
+   - Request Body:
+     ```
+     {
+       "user_id": 123,  // ID of the user for whom the application is being created
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",
+       "id_number": "DL12345678",
+       "id_document": <file>  // Optional, file upload
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "user_email": "user@example.com",
+       "user_full_name": "Jane Smith",
+       "first_name": "John",
+       "last_name": "Doe",
+       "phone_number": "+2348012345678",
+       "email": "john@example.com",
+       "address": "123 Main Street, Lagos, Nigeria",
+       "bank_name": "First Bank",
+       "account_number": "1234567890",
+       "id_type": "DRIVERS_LICENSE",
+       "id_number": "DL12345678",
+       "id_document": "agent_documents/document.pdf",
+       "status": "PENDING",
+       "submitted_at": "2023-06-20T10:30:45Z",
+       "updated_at": "2023-06-20T10:30:45Z"
+     }
+     ```
+   - Notes: 
+     - If created by an admin, the application is automatically approved
+     - If created by an agent, the application requires admin approval 
+
+8. List Users with Pending Agent Applications
+   - Endpoint: /api/auth/admin/pending-agent-users/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Retrieve a list of users who have submitted agent applications with a status of 'PENDING'
+   - Query Parameters: 
+     - search: Search users by email, full name, company name, or atlas_id
+     - ordering: Order results by email, date_joined, or full_name
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "email": "user@example.com",
+         "atlas_id": "ATL123456",
+         "title": "MR",
+         "full_name": "John Doe",
+         "company_name": "Company A",
+         "country": "US",
+         "phone_number": "+12125552368",
+         "business_type": "RETAILER/SERVICE_PROVIDER",
+         "is_email_verified": true,
+         "is_active": true,
+         "date_joined": "2023-05-01T10:00:00Z",
+         "last_login": "2023-05-10T15:30:00Z",
+         "is_agent": false,
+         "is_agent_active": false,
+         "agent_approved_at": null
+       },
+       // More users with pending applications...
+     ]
+     ```
+   - Notes:
+     - This endpoint returns a list of users who have pending agent applications
+     - It's useful for admins to quickly see which users are waiting for agent approval
+     - The returned user objects include the standard user information but not the agent application details
+
+=== Pre-Registration Management ===
+
+1. Cleanup Pre-Registrations (Admin Only)
+   - Endpoint: /api/auth/pre-registrations/cleanup/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Delete all temporary pre-registration records from the database
+   - Response (200 OK):
+     ```
+     {
+       "message": "Successfully deleted X pre-registration records"
+     }
+     ```
+   - Notes:
+     - This is a utility endpoint for maintenance purposes
+     - It permanently removes all pre-registration records from the database
+     - This can be used to clean up stale or abandoned registration attempts
+     - It should be used carefully as it will delete all pre-registration records regardless of status
+
+2. Delete Individual Pre-Registration
+   - Endpoint: /api/auth/pre-registrations/delete/
+   - Method: POST
+   - Authentication: Not required
+   - Description: Delete a specific pre-registration record by email
+   - Request Body:
+     ```
+     {
+       "email": "user@example.com"
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "message": "Pre-registration user@example.com deleted successfully"
+     }
+     ```
+   - Response (404 Not Found):
+     ```
+     {
+       "message": "No pre-registration found with this email"
+     }
+     ```
+   - Response (400 Bad Request):
+     ```
+     {
+       "message": "Email is required"
+     }
+     ```
+   - Notes:
+     - This endpoint allows anyone to delete a pre-registration by email
+     - Useful for individuals who want to delete their registration information
+     - No authentication is required to make this more accessible
+     - Users only need to know their email, not an internal ID
+
+=== Admin Portal Agent Dashboard APIs ===
+
+1. Agent Dashboard Overview
+   - Endpoint: /api/admin/agents/dashboard/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a summary of all agents and their detailed information
+   - Response (200 OK):
+     ```
+     {
+       "total_agents": 25,
+       "new_agents_this_month": 5,
+       "agents": [
+         {
+           "id": 1,
+           "email": "agent@example.com",
+           "atlas_id": "ATL123456",
+           "title": "MR",
+           "full_name": "John Agent",
+           "company_name": "Agent Company",
+           "country": "NG",
+           "phone_number": "+2348012345678",
+           "business_type": "RETAILER/SERVICE_PROVIDER",
+           "is_email_verified": true,
+           "is_active": true,
+           "date_joined": "2023-05-15T09:23:17Z",
+           "last_login": "2023-06-20T14:50:32Z",
+           "is_agent": true,
+           "is_agent_active": true,
+           "agent_approved_at": "2023-06-22T11:45:23Z",
+           "agent_application_details": {
+             "id": 5,
+             "first_name": "John",
+             "last_name": "Agent",
+             "phone_number": "+2348012345678",
+             "email": "john@example.com",
+             "address": "123 Main Street, Lagos, Nigeria",
+             "bank_name": "First Bank",
+             "account_number": "1234567890",
+             "id_type": "DRIVERS_LICENSE",
+             "id_number": "DL12345678",
+             "id_document": "/media/agent_documents/document.pdf",
+             "submitted_at": "2023-06-20T10:30:45Z",
+             "processed_at": "2023-06-21T15:20:30Z",
+             "processed_by": "admin@example.com",
+             "created_by": "admin@example.com"
+           }
+         },
+         // ... more agents ...
+       ]
+     }
+     ```
+
+2. Agent Dashboard Detail
+   - Endpoint: /api/admin/agents/dashboard/{user_id}/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get detailed information about a specific agent including application history
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "email": "agent@example.com",
+       "atlas_id": "ATL123456",
+       "title": "MR",
+       "full_name": "John Agent",
+       "company_name": "Agent Company",
+       "country": "NG",
+       "phone_number": "+2348012345678",
+       "business_type": "RETAILER/SERVICE_PROVIDER",
+       "is_email_verified": true,
+       "is_active": true,
+       "date_joined": "2023-05-15T09:23:17Z",
+       "last_login": "2023-06-20T14:50:32Z",
+       "is_agent": true,
+       "is_agent_active": true,
+       "agent_approved_at": "2023-06-22T11:45:23Z",
+       "agent_application_details": {
+         "id": 5,
+         "first_name": "John",
+         "last_name": "Agent",
+         "phone_number": "+2348012345678",
+         "email": "john@example.com",
+         "address": "123 Main Street, Lagos, Nigeria",
+         "bank_name": "First Bank",
+         "account_number": "1234567890",
+         "id_type": "DRIVERS_LICENSE",
+         "id_number": "DL12345678",
+         "id_document": "/media/agent_documents/document.pdf",
+         "submitted_at": "2023-06-20T10:30:45Z",
+         "processed_at": "2023-06-21T15:20:30Z",
+         "processed_by": "admin@example.com",
+         "created_by": "admin@example.com"
+       },
+       "application_history": [
+         {
+           "id": 5,
+           "status": "APPROVED",
+           "submitted_at": "2023-06-20T10:30:45Z",
+           "processed_at": "2023-06-21T15:20:30Z",
+           "processed_by": "admin@example.com",
+           "rejection_reason": null
+         },
+         {
+           "id": 3,
+           "status": "REJECTED",
+           "submitted_at": "2023-06-01T08:15:22Z",
+           "processed_at": "2023-06-02T11:45:10Z",
+           "processed_by": "admin@example.com",
+           "rejection_reason": "Incomplete information provided"
+         }
+       ]
+     }
+     ```
+
+3. Agent Applications Dashboard
+   - Endpoint: /api/admin/agents/applications/dashboard/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a summary of agent applications and recent submissions
+   - Response (200 OK):
+     ```
+     {
+       "total_applications": 45,
+       "pending_applications": 12,
+       "approved_applications": 25,
+       "rejected_applications": 8,
+       "recent_applications": [
+         {
+           "id": 10,
+           "user_email": "user1@example.com",
+           "user_full_name": "User One",
+           "first_name": "User",
+           "last_name": "One",
+           "phone_number": "+2348012345678",
+           "email": "user1@example.com",
+           "status": "PENDING",
+           "submitted_at": "2023-07-15T14:30:22Z",
+           "updated_at": "2023-07-15T14:30:22Z",
+           "processed_at": null,
+           "created_by_email": "agent@example.com",
+           "processed_by_email": null
+         },
+         // ... more applications ...
+       ]
+     }
+     ``` 
+
+=== Business Verification ===
+
+1. Submit Business Verification Application
+   - Endpoint: /api/auth/business-verification/apply/
+   - Method: POST
+   - Authentication: Required
+   - Description: Submit a business verification application
+   - Request Body:
+     ```
+     {
+       "company_legal_name": "Example Company Ltd",
+       "industry": "Electronics and Gadget",  // Options: "Electronics and Gadget", "Home & Living", "Fashion Apparel", "Computer Product", "Construction & Decoration", "Lights & Lightening", "Arts & Crafts", "Jewelry & Accessories", "Others"
+       "company_address": "123 Business Avenue",
+       "state": "Lagos",
+       "local_government": "Ikeja",
+       "city": "Lagos",
+       "products_description": "We provide software development and IT consulting services",
+       "company_registration_number": "RC123456",
+       "incorporation_type": "PRIVATE_LIMITED_COMPANY",  // Options: SOLE_PROPRIETORSHIP, PRIVATE_LIMITED_COMPANY, PUBLIC_LIMITED_COMPANY, PUBLIC_COMPANY_LIMITED_BY_GUARANTEE, PRIVATE_UNLIMITED_COMPANY
+       "certificate_of_incorporation": (file upload),
+       "ownership_status": "OWN_25_OR_MORE",  // Options: OWN_25_OR_MORE, OWN_LESS_THAN_25, NOT_OWNER
+       "relationship_to_company": "FOUNDER",  // Options: FOUNDER, CO_FOUNDER, EXECUTIVE, SENIOR_LEADERSHIP, OTHERS
+       "date_of_birth": "1980-01-15",
+       "country_of_citizenship": "Nigeria",
+       "national_id_number": "12345678901",
+       "country_of_residence": "Nigeria",
+       "home_address": "456 Residential Street",
+       "applicant_state": "Lagos",
+       "applicant_local_government": "Ikeja",
+       "applicant_city": "Lagos",
+       "photo_id": (file upload),
+       "has_ownership_25_percent": true,
+       "owners": [
+         {
+           "ownership_percentage": 51,
+           "phone_number": "+2348087654321",
+           "date_of_birth": "1985-05-20",
+           "country_of_citizenship": "Nigeria",
+           "national_id_number": "12345678901",
+           "country_of_residence": "Nigeria",
+           "home_address": "789 Owner Street",
+           "state": "Lagos",
+           "relationship_to_company": "CO_FOUNDER",  // Options: FOUNDER, CO_FOUNDER, EXECUTIVE, SENIOR_LEADERSHIP, OTHERS
+           "local_government": "Ikeja",
+           "city": "Lagos",
+           "photo_id": (file upload)
+         }
+       ]
+     }
+     ```
+   - Response (201 Created):
+     ```
+     {
+       "id": 1,
+       "company_legal_name": "Example Company Ltd",
+       "industry": "Electronics and Gadget",
+       "company_address": "123 Business Avenue",
+       "state": "Lagos",
+       "local_government": "Ikeja",
+       "city": "Lagos",
+       "products_description": "We provide software development and IT consulting services",
+       "company_registration_number": "RC123456",
+       "incorporation_type": "PRIVATE_LIMITED_COMPANY",
+       "certificate_of_incorporation_url": "https://cloudinary.url/to/certificate.pdf",
+       "ownership_status": "OWN_25_OR_MORE",
+       "relationship_to_company": "FOUNDER",
+       "date_of_birth": "1980-01-15",
+       "country_of_citizenship": "Nigeria",
+       "national_id_number": "12345678901",
+       "country_of_residence": "Nigeria",
+       "home_address": "456 Residential Street",
+       "applicant_state": "Lagos",
+       "applicant_local_government": "Ikeja",
+       "applicant_city": "Lagos",
+       "photo_id_url": "https://cloudinary.url/to/photo.jpg",
+       "has_ownership_25_percent": true,
+       "status": "PENDING",
+       "submitted_at": "2023-07-15T12:00:00Z",
+       "owners": [
+         {
+           "id": 1,
+           "ownership_percentage": 51,
+           "phone_number": "+2348087654321",
+           "date_of_birth": "1985-05-20",
+           "country_of_citizenship": "Nigeria",
+           "national_id_number": "12345678901",
+           "country_of_residence": "Nigeria",
+           "home_address": "789 Owner Street",
+           "state": "Lagos",
+           "relationship_to_company": "CO_FOUNDER",
+           "local_government": "Ikeja",
+           "city": "Lagos",
+           "photo_id_url": "https://cloudinary.url/to/owner-photo.jpg"
+         }
+       ]
+     }
+     ```
+   - Notes:
+     - The application will be set to PENDING status by default
+     - User's business_verification_status will be updated to PENDING
+     - The owners array is optional for additional business owners
+     - File uploads will be stored in Cloudinary and URLs will be returned in the response
+
+2. Get Own Business Verification Status
+   - Endpoint: /api/auth/business-verification/status/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get the current user's business verification status and details
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "user": 123,
+       "company_legal_name": "Example Company Ltd",
+       "industry": "Information Technology",
+       ...
+       (other fields)
+       ...
+       "status": "PENDING",
+       "submitted_at": "2023-07-15T12:00:00Z",
+       "processed_at": null,
+       "processed_by": null,
+       "rejection_reason": null,
+       "owners": [
+         {
+           "id": 1,
+           "business_verification": 1,
+           "ownership_percentage": 51,
+           ...
+           (other owner fields)
+           ...
+         }
+       ]
+     }
+     ```
+   - Response (404 Not Found):
+     ```
+     {
+       "detail": "No business verification application found."
+     }
+     ```
+   - Notes:
+     - This endpoint returns the most recent business verification application for the current user
+
+3. List All Business Verifications (Admin Only)
+   - Endpoint: /api/auth/business-verification/applications/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: List all business verification applications
+   - Query Parameters:
+     - search: Search by company_legal_name, user email or full name
+     - ordering: Order by submitted_at, processed_at, or status
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "user_email": "user@example.com",
+         "user_full_name": "John Doe",
+         "company_legal_name": "Example Company Ltd",
+         "status": "PENDING",
+         "submitted_at": "2023-07-15T12:00:00Z",
+         "processed_at": null,
+         "processed_by_email": null
+       },
+       ...
+     ]
+     ```
+   - Notes:
+     - This endpoint returns a list of all business verification applications
+     - Admin can use search and ordering for filtering
+
+4. Get Business Verification Details (Admin Only)
+   - Endpoint: /api/auth/business-verification/applications/{id}/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get detailed information about a specific business verification application
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "user": 123,
+       "user_email": "user@example.com",
+       "user_full_name": "John Doe",
+       "company_legal_name": "Example Company Ltd",
+       "industry": "Electronics and Gadget",
+       "company_address": "123 Business Avenue",
+       "state": "Lagos",
+       "local_government": "Ikeja",
+       "city": "Lagos",
+       "products_description": "We provide software development and IT consulting services",
+       "company_registration_number": "RC123456",
+       "incorporation_type": "PRIVATE_LIMITED_COMPANY",
+       "certificate_of_incorporation": "/business_verification/certificates/certificate.pdf",
+       "certificate_of_incorporation_url": "https://cloudinary.url/to/certificate.pdf",
+       "ownership_status": "OWN_25_OR_MORE",
+       "relationship_to_company": "FOUNDER",
+       "date_of_birth": "1980-01-15",
+       "country_of_citizenship": "Nigeria",
+       "national_id_number": "12345678901",
+       "country_of_residence": "Nigeria",
+       "home_address": "456 Residential Street",
+       "applicant_state": "Lagos",
+       "applicant_local_government": "Ikeja",
+       "applicant_city": "Lagos",
+       "photo_id": "/business_verification/photo_ids/photo.jpg",
+       "photo_id_url": "https://cloudinary.url/to/photo.jpg",
+       "has_ownership_25_percent": true,
+       "status": "PENDING",
+       "submitted_at": "2023-07-15T12:00:00Z",
+       "processed_at": null,
+       "processed_by_email": null,
+       "rejection_reason": null,
+       "owners": [
+         {
+           "id": 1,
+           "business_verification": 1,
+           "ownership_percentage": 51,
+           "phone_number": "+2348087654321",
+           "date_of_birth": "1985-05-20",
+           "country_of_citizenship": "Nigeria",
+           "national_id_number": "12345678901",
+           "country_of_residence": "Nigeria",
+           "home_address": "789 Owner Street",
+           "state": "Lagos",
+           "relationship_to_company": "CO_FOUNDER",
+           "local_government": "Ikeja",
+           "city": "Lagos",
+           "photo_id": "/business_verification/owner_ids/owner-photo.jpg",
+           "photo_id_url": "https://cloudinary.url/to/owner-photo.jpg"
+         }
+       ]
+     }
+     ```
+   - Notes:
+     - This endpoint returns all details of a specific business verification application
+     - File fields like certificate_of_incorporation and photo_id return the full URL
+     - All ownership details are included in the response
+
+5. Respond to Business Verification Application (Admin Only)
+   - Endpoint: /api/auth/business-verification/applications/{id}/respond/
+   - Method: PUT
+   - Authentication: Required (Admin only)
+   - Description: Approve or reject a business verification application
+   - Request Body:
+     ```
+     {
+       "status": "APPROVED"
+     }
+     ```
+     or
+     ```
+     {
+       "status": "REJECTED",
+       "rejection_reason": "Incomplete documentation provided."
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "status": "APPROVED",
+       "rejection_reason": null
+     }
+     ```
+     or
+     ```
+     {
+       "id": 1,
+       "status": "REJECTED",
+       "rejection_reason": "Incomplete documentation provided."
+     }
+     ```
+   - Notes:
+     - If status is set to APPROVED, the user's business_verification_status will be set to VERIFIED
+     - If status is set to REJECTED, the user's business_verification_status will be set to REJECTED
+     - A rejection_reason is required when rejecting an application
+
+6. List Users with Pending Business Verifications (Admin Only)
+   - Endpoint: /api/auth/admin/pending-business-verification-users/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: List users who have pending business verification applications
+   - Query Parameters:
+     - search: Search users by email, full name, company name, or atlas_id
+     - ordering: Order results by email, date_joined, or full_name
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "email": "user@example.com",
+         "atlas_id": "ATL123456",
+         "title": "MR",
+         "full_name": "John Doe",
+         "company_name": "Company A",
+         "country": "US",
+         "phone_number": "+12125552368",
+         "business_type": "RETAILER/SERVICE_PROVIDER",
+         "is_email_verified": true,
+         "is_active": true,
+         "date_joined": "2023-05-01T10:00:00Z",
+         "last_login": "2023-05-10T15:30:00Z",
+         "is_agent": false,
+         "is_agent_active": false,
+         "agent_approved_at": null,
+         "business_verification_status": "PENDING",
+         "business_verified_at": null,
+         "business_verification_details": {
+           "id": 1,
+           "company_legal_name": "Example Company Ltd",
+           "status": "PENDING",
+           "submitted_at": "2023-07-15T12:00:00Z",
+           "processed_at": null,
+           "rejection_reason": null
+         }
+       },
+       ...
+     ]
+     ```
+   - Notes:
+     - This endpoint returns users who have business verifications with status PENDING
+     - The business_verification_details field shows the latest verification application details
+
+=== Admin Portal Business Verification Dashboard APIs ===
+
+1. Business Verification Dashboard Overview
+   - Endpoint: /api/admin/business-verification/dashboard/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a summary of business verifications and statistics
+   - Response (200 OK):
+     ```
+     {
+       "total_verified_businesses": 25,
+       "total_pending_verifications": 10,
+       "verifications_this_month": 5,
+       "recently_verified": [
+         {
+           "id": 1,
+           "email": "user@example.com",
+           "atlas_id": "ATL123456",
+           "title": "MR",
+           "full_name": "John Doe",
+           "company_name": "Company A",
+           "country": "US",
+           "phone_number": "+12125552368",
+           "business_type": "RETAILER/SERVICE_PROVIDER",
+           "is_email_verified": true,
+           "is_active": true,
+           "date_joined": "2023-05-01T10:00:00Z",
+           "last_login": "2023-05-10T15:30:00Z",
+           "business_verification_status": "VERIFIED",
+           "business_verified_at": "2023-07-20T14:30:00Z",
+           "business_verification_details": {
+             "id": 1,
+             "company_legal_name": "Example Company Ltd",
+             "status": "APPROVED",
+             "submitted_at": "2023-07-15T12:00:00Z",
+             "processed_at": "2023-07-20T14:30:00Z",
+             "rejection_reason": null
+           }
+         },
+         ...
+       ]
+     }
+     ```
+   - Notes:
+     - This endpoint provides an overview of business verification statistics
+     - It includes a list of recently verified businesses
+
+2. Business Verification Dashboard Detail
+   - Endpoint: /api/admin/business-verification/dashboard/{user_id}/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get detailed information about a specific user's business verification
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "email": "user@example.com",
+       "atlas_id": "ATL123456",
+       "title": "MR",
+       "full_name": "John Doe",
+       "company_name": "Company A",
+       "country": "US",
+       "phone_number": "+12125552368",
+       "business_type": "RETAILER/SERVICE_PROVIDER",
+       "is_email_verified": true,
+       "is_active": true,
+       "date_joined": "2023-05-01T10:00:00Z",
+       "last_login": "2023-05-10T15:30:00Z",
+       "business_verification_status": "VERIFIED",
+       "business_verified_at": "2023-07-20T14:30:00Z",
+       "verification_history": [
+         {
+           "id": 1,
+           "user": 1,
+           "company_legal_name": "Example Company Ltd",
+           "industry": "Electronics and Gadget",
+           "company_address": "123 Business Avenue",
+           "state": "Lagos",
+           "local_government": "Ikeja",
+           "city": "Lagos",
+           "products_description": "We provide software development and IT consulting services",
+           "company_registration_number": "RC123456",
+           "incorporation_type": "PRIVATE_LIMITED_COMPANY",
+           "certificate_of_incorporation_url": "https://cloudinary.url/to/certificate.pdf",
+           "ownership_status": "OWN_25_OR_MORE",
+           "relationship_to_company": "FOUNDER",
+           "date_of_birth": "1980-01-15",
+           "country_of_citizenship": "Nigeria",
+           "national_id_number": "12345678901",
+           "country_of_residence": "Nigeria",
+           "home_address": "456 Residential Street",
+           "applicant_state": "Lagos",
+           "applicant_local_government": "Ikeja",
+           "applicant_city": "Lagos",
+           "photo_id_url": "https://cloudinary.url/to/photo.jpg",
+           "has_ownership_25_percent": true,
+           "status": "APPROVED",
+           "submitted_at": "2023-07-15T12:00:00Z",
+           "processed_at": "2023-07-20T14:30:00Z",
+           "processed_by_email": "admin@example.com",
+           "rejection_reason": null,
+           "owners": [
+             {
+               "id": 1,
+               "business_verification": 1,
+               "ownership_percentage": 51,
+               "phone_number": "+2348087654321",
+               "date_of_birth": "1985-05-20",
+               "country_of_citizenship": "Nigeria",
+               "national_id_number": "12345678901",
+               "country_of_residence": "Nigeria",
+               "home_address": "789 Owner Street",
+               "state": "Lagos",
+               "relationship_to_company": "CO_FOUNDER",
+               "local_government": "Ikeja",
+               "city": "Lagos",
+               "photo_id_url": "https://cloudinary.url/to/owner-photo.jpg"
+             }
+           ]
+         }
+       ]
+     }
+     ```
+   - Notes:
+     - This endpoint provides detailed information about a specific user's business verification
+     - It includes the complete history of business verification applications with all owner details
+     - All file upload fields include their respective URLs for viewing
+
+3. Business Verification Applications Dashboard
+   - Endpoint: /api/admin/business-verification/applications/dashboard/
+   - Method: GET
+   - Authentication: Required (Admin only)
+   - Description: Get a summary of business verification applications
+   - Response (200 OK):
+     ```
+     {
+       "total_verifications": 35,
+       "pending_verifications": 10,
+       "approved_verifications": 20,
+       "rejected_verifications": 5,
+       "recent_verifications": [
+         {
+           "id": 1,
+           "user_email": "user@example.com",
+           "user_full_name": "John Doe",
+           "company_legal_name": "Example Company Ltd",
+           "status": "PENDING",
+           "submitted_at": "2023-07-15T12:00:00Z",
+           "processed_at": null,
+           "processed_by_email": null
+         },
+         ...
+       ]
+     }
+     ```
+   - Notes:
+     - This endpoint provides an overview of business verification applications
+     - It includes counts by status and a list of recent applications
+
+=== User Profile APIs ===
+
+1. Get Current User Profile
+-----------------------
+Endpoint: /api/auth/profile/
+Method: GET
+Authentication: Required
+Response:
+{
+    "id": 1,
+    "email": "user1@example.com",
+    "atlas_id": "ATL12345XY",
+    "title": "MR",
+    "full_name": "John Doe",
+    "company_name": "Company A",
+    "country": "US",
+    "phone_number": "+12125552368",
+    "business_type": "RETAILER/SERVICE_PROVIDER",
+    "is_email_verified": true,
+    "is_active": true,
+    "date_joined": "2023-05-01T10:00:00Z",
+    "last_login": "2023-05-10T15:30:00Z",
+    "is_agent": false,
+    "is_agent_active": false,
+    "agent_approved_at": null,
+    "business_verification_status": "UNVERIFIED",
+    "business_verified_at": null,
+    "profile_image": "/media/profile_images/user1.jpg",
+    "profile_image_url": "https://cloudinary.url/to/image.jpg",
+    "backup_email": "backup@example.com",
+    "alternative_email": null,
+    "department": "Sales",
+    "social_media_contact": "@johndoe",
+    "position": "Sales Manager"
+}
+
+2. Search Users by Atlas ID, Email, or Phone Number
+-----------------------
+Endpoint: /api/auth/users/search/
+Method: GET
+Authentication: Required
+Query Parameters:
+  - atlas_id: The exact Atlas ID to search for (e.g., ?atlas_id=ATL12345XY)
+  - email: The exact email to search for (e.g., ?email=user@example.com)
+  - phone_number: The exact phone number to search for (e.g., ?phone_number=+12125552368)
+  - search: General search term that matches against Atlas ID, email, or phone number (e.g., ?search=ATL12345)
+Description: This endpoint allows any authenticated user to search for other users.
+             It returns a limited set of user information appropriate for public viewing.
+
+Response (200 OK):
+[
+    {
+        "id": 5,
+        "atlas_id": "ATL12345XY",
+        "full_name": "John Smith",
+        "company_name": "ABC Corporation",
+        "country": "NG",
+        "business_type": "RETAILER/SERVICE_PROVIDER",
+        "is_agent": true,
+        "is_agent_active": true,
+        "business_verification_status": "VERIFIED",
+        "profile_image_url": "https://cloudinary.url/to/image.jpg",
+        "phone_number": "+2348012345678",
+        "email": "john.smith@example.com",
+        "address": "123 Business Avenue, Lagos, Lagos, Ikeja"
+    }
+]
+
+Notes:
+  - Exact match parameters (atlas_id, email, phone_number) take precedence over general search
+  - When providing an exact parameter, typically only one result will be returned
+  - When using the search parameter, it will perform partial matches
+  - Only active users are included in search results
+  - The address field combines data from business verification or agent application
+  - This endpoint is accessible to all authenticated users, not just administrators
+
+3. Update User Profile
+-----------------
+Endpoint: /api/auth/profile/
+Method: PUT
+Authentication: Required
+Payload:
+{
+    "title": "MRS",
+    "full_name": "Jane Doe",
+    "company_name": "Company B",
+    "country": "UK",
+    "phone_number": "+442071234567",
+    "business_type": "MANUFACTURER",
+    "is_email_verified": true,
+    "is_active": true,
+    "profile_image": <file>  // Optional, file upload
+}
+
+Response:
+{
+    "id": 1,
+    "email": "user1@example.com",
+    "atlas_id": "ATL12345XY",
+    "title": "MRS",
+    "full_name": "Jane Doe",
+    "company_name": "Company B",
+    "country": "UK",
+    "phone_number": "+442071234567",
+    "business_type": "MANUFACTURER",
+    "is_email_verified": true,
+    "is_active": true,
+    "date_joined": "2023-05-01T10:00:00Z",
+    "last_login": "2023-05-10T15:30:00Z",
+    "is_agent": false,
+    "is_agent_active": false,
+    "agent_approved_at": null,
+    "business_verification_status": "UNVERIFIED",
+    "business_verified_at": null,
+    "profile_image": "/media/profile_images/user1.jpg",
+    "profile_image_url": "https://cloudinary.url/to/image.jpg",
+    "backup_email": "backup@example.com",
+    "alternative_email": null,
+    "department": "Sales",
+    "social_media_contact": "@johndoe",
+    "position": "Sales Manager"
+}
+
+Notes:
+  - The profile_image field is optional and can be updated with a new file upload
+  - The response includes the updated profile information
+
+===== PRODUCT APIS =====
+Base URL: http://localhost:8000/api/products/
+
+PRODUCT ENDPOINTS
+----------------
+
+1. List All Products
+------------------
+Endpoint: /products/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- search: Search by title, description, keywords
+- ordering: Order by title, created_at, view_count
+- category: Filter by category ID
+- seller: Filter by seller ID
+- is_featured: Filter featured products (true/false)
+- is_active: Filter active products (true/false)
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "title": "Industrial Drill",
+        "slug": "industrial-drill",
+        "product_type": "Power Tool",
+        "category": 5,
+        "category_info": {
+            "id": 5,
+            "name": "Industrial Machines",
+            "slug": "industrial-machines"
+        },
+        "seller": 2,
+        "seller_info": {
+        "id": 2,
+            "email": "vendor@example.com",
+            "full_name": "Vendor User",
+            "company_name": "Vendor Company",
+            "atlas_id": "ATLVE12345",
+            "profile_image": "profile_images/vendor.jpg"
+        },
+        "primary_image": "https://cloudinary.url/to/image.jpg",
+        "is_featured": true,
+        "average_rating": 4.5,
+        "view_count": 120,
+        "created_at": "2023-10-20T08:30:00Z"
+    },
+    ...
+]
+```
+
+2. Get Product Details
+-------------------
+Endpoint: /products/{id}/
+Method: GET
+Authentication: Required
+
+Response:
+```
+{
+    "id": 1,
+    "title": "Industrial Drill",
+    "slug": "industrial-drill",
+    "product_type": "Power Tool",
+    "keywords": "drill, industrial, power tool",
+    "article_model_no": "IDR-5000",
+    "category": 5,
+    "category_info": {
+            "id": 5,
+            "name": "Industrial Machines",
+            "slug": "industrial-machines"
+        },
+    "description": "High-power industrial drill suitable for heavy-duty applications...",
+    "specification": "Motor: 1200W, Speed: 3000RPM...",
+    "specifications": [
+        {
+            "id": 1,
+            "name": "Motor Power",
+            "value": "1200W",
+            "created_at": "2023-10-20T08:30:00Z"
+        },
+        {
+            "id": 2,
+            "name": "Speed",
+            "value": "3000RPM",
+            "created_at": "2023-10-20T08:30:00Z"
+        }
+    ],
+    "production_capacity": "10,000 units per month",
+    "packaging_delivery": "Standard cardboard box, worldwide shipping available",
+    "benefits": "Durable, high-performance, ergonomic design...",
+    "others": "Additional product information...",
+    "customer_feedback": "Customers have reported high satisfaction with this product...",
+    "questions_answers": "Q: Is this suitable for home use? A: No, this is designed for industrial applications only...",
+    "seller": 2,
+    "seller_info": {
+        "id": 2,
+        "email": "vendor@example.com",
+        "full_name": "Vendor User",
+        "company_name": "Vendor Company",
+        "atlas_id": "ATLVE12345",
+        "profile_image": "profile_images/vendor.jpg"
+    },
+    "images": [
+        {
+        "id": 1,
+            "image": "https://cloudinary.url/to/image1.jpg",
+            "is_primary": true,
+            "created_at": "2023-10-20T08:30:00Z"
+        },
+        {
+            "id": 2,
+            "image": "https://cloudinary.url/to/image2.jpg",
+            "is_primary": false,
+            "created_at": "2023-10-20T08:35:00Z"
+        }
+    ],
+    "videos": [
+        {
+            "id": 1,
+            "video": "https://cloudinary.url/to/video.mp4",
+            "title": "Product Demo",
+            "created_at": "2023-10-20T08:40:00Z"
+        }
+    ],
+    "media": [
+        {
+            "id": 1,
+            "file": "https://cloudinary.url/to/image1.jpg",
+            "media_type": "image",
+            "title": null,
+            "is_primary": true,
+            "created_at": "2023-10-20T08:30:00Z"
+        },
+        {
+            "id": 2,
+            "file": "https://cloudinary.url/to/video.mp4",
+            "media_type": "video",
+            "title": "Product Demo",
+            "is_primary": false,
+            "created_at": "2023-10-20T08:40:00Z"
+        }
+    ],
+    "brochures": [
+        {
+            "id": 1,
+            "file": "https://cloudinary.url/to/brochure.pdf",
+            "title": "Product Brochure",
+            "created_at": "2023-10-20T08:45:00Z"
+        }
+    ],
+    "reviews": [
+        {
+            "id": 1,
+            "rating": 5,
+            "comment": "Excellent product, very durable and powerful!",
+            "user": 3,
+            "user_info": {
+                "id": 3,
+                "email": "customer@example.com",
+                "full_name": "Customer User",
+                "company_name": "Customer Company",
+                "atlas_id": "ATLCU12345",
+                "profile_image": "profile_images/customer.jpg"
+            },
+            "created_at": "2023-10-25T14:30:00Z",
+            "updated_at": "2023-10-25T14:30:00Z"
+        }
+    ],
+    "related_products": [
+        {
+            "id": 2,
+            "title": "Industrial Drill Bits Set",
+            "slug": "industrial-drill-bits-set",
+            "product_type": "Accessories",
+            "category": 5,
+            "category_info": {
+                "id": 5,
+                "name": "Industrial Machines",
+                "slug": "industrial-machines"
+            },
+            "seller": 2,
+            "seller_info": {
+                "id": 2,
+                "email": "vendor@example.com",
+                "full_name": "Vendor User",
+                "company_name": "Vendor Company",
+                "atlas_id": "ATLVE12345",
+                "profile_image": "profile_images/vendor.jpg"
+            },
+            "primary_image": "https://cloudinary.url/to/image.jpg",
+            "is_featured": false,
+            "average_rating": 4.0,
+            "view_count": 80,
+            "created_at": "2023-10-20T09:30:00Z"
+        }
+    ],
+    "average_rating": 4.5,
+    "is_active": true,
+    "is_featured": true,
+    "view_count": 120,
+    "created_at": "2023-10-20T08:30:00Z",
+    "updated_at": "2023-10-25T16:45:00Z"
+}
+```
+
+3. Create Product
+--------------
+Endpoint: /products/
+Method: POST
+Authentication: Required
+Content-Type: application/json
+Payload:
+```
+{
+    "title": "New Product",
+    "product_type": "Electronic Device",
+    "keywords": "electronic, device, new",
+    "article_model_no": "NPD-1000",
+    "category": 2,
+    "description": "This is a new electronic device...",
+    "specification": "Technical specifications...",
+    "specifications": [
+        { "name": "Weight", "value": "500g" },
+        { "name": "Dimensions", "value": "10x5x2 cm" }
+    ],
+    "production_capacity": "5,000 units per month",
+    "packaging_delivery": "Eco-friendly packaging",
+    "benefits": "Lightweight, energy-efficient...",
+    "others": "Additional information...",
+    "customer_feedback": "",
+    "questions_answers": "",
+    "seller": 2,  // Optional for admins, auto-set for regular users
+    "is_active": true,
+    "is_featured": false
+}
+```
+
+Response:
+```
+{
+    "id": 10,
+    "title": "New Product",
+    ...
+    (Same fields as in Get Product Details)
+}
+```
+
+4. Update Product
+--------------
+Endpoint: /products/{id}/
+Method: PUT/PATCH
+Authentication: Required (Only product owner or admin)
+Content-Type: application/json
+Payload: Same fields as in Create Product (all fields optional for PATCH)
+
+Response: Same as Get Product Details with updated fields
+
+5. Delete Product
+--------------
+Endpoint: /products/{id}/
+Method: DELETE
+Authentication: Required (Only product owner or admin)
+
+Response: 204 No Content
+
+6. Get Featured Products
+---------------------
+Endpoint: /products/featured/
+Method: GET
+Authentication: Required
+Description: Get all featured and active products
+
+Response: List of products in the same format as List All Products
+
+7. Get My Products
+---------------
+Endpoint: /products/my_products/
+Method: GET
+Authentication: Required
+Description: Get all products owned by the current user
+
+Response: List of products in the same format as List All Products
+
+PRODUCT MEDIA MANAGEMENT (UNIFIED SYSTEM)
+----------------------------------------
+
+1. List Product Media
+------------------
+Endpoint: /products/{product_id}/media/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- media_type: Filter by media type ("image" or "video")
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "file": "https://cloudinary.url/to/image1.jpg",
+        "media_type": "image",
+        "title": null,
+        "is_primary": true,
+        "created_at": "2023-10-20T08:30:00Z"
+    },
+    {
+        "id": 2,
+        "file": "https://cloudinary.url/to/video.mp4",
+        "media_type": "video",
+        "title": "Product Demo",
+        "is_primary": false,
+        "created_at": "2023-10-20T08:40:00Z"
+    }
+]
+```
+
+2. Upload Media to Product
+-----------------------
+Endpoint: /products/{product_id}/media/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Content-Type: multipart/form-data
+Payload:
+```
+{
+    "file": <file>,  // Image or video file
+    "media_type": "image",  // "image" or "video"
+    "title": "Product Side View",  // Optional, more relevant for videos
+    "is_primary": false  // Optional, only applicable for images
+}
+```
+
+Response:
+```
+{
+    "id": 3,
+    "file": "https://cloudinary.url/to/image3.jpg",
+    "media_type": "image",
+    "title": "Product Side View",
+    "is_primary": false,
+    "created_at": "2023-10-26T10:15:00Z"
+}
+```
+
+3. Get Media Details
+-----------------
+Endpoint: /products/{product_id}/media/{id}/
+Method: GET
+Authentication: Required
+
+Response: Same as in the response for Upload Media to Product
+
+4. Delete Media
+------------
+Endpoint: /products/{product_id}/media/{id}/
+Method: DELETE
+Authentication: Required (Only product owner or admin)
+
+Response: 204 No Content
+
+5. Set Image as Primary
+--------------------
+Endpoint: /products/{product_id}/media/{id}/set_primary/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Description: Set an image as the primary image for the product. Only applicable for media of type "image".
+
+Response:
+```
+{
+    "detail": "Image set as primary."
+}
+```
+
+6. List All Media (Global)
+-----------------------
+Endpoint: /media/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- media_type: Filter by media type ("image" or "video")
+- user_id: Filter by user ID (seller)
+
+Response: Same format as List Product Media
+
+7. Get User Videos
+---------------
+Endpoint: /products/{product_id}/media/user_videos/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- user_id: Filter videos by user ID (default is current user)
+
+Response: List of video media items
+
+8. Get All User Videos
+-------------------
+Endpoint: /user-videos/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- user_id: Get videos for a specific user (default is current user)
+
+Response: List of video media items
+
+PRODUCT WITH MEDIA (ALL-IN-ONE CREATION)
+--------------------------------------
+
+1. Create Product with Media
+-------------------------
+Endpoint: /create-product-with-media/
+Method: POST
+Authentication: Required
+Content-Type: multipart/form-data
+Description: Create a product and upload all related media in a single request
+Payload:
+```
+{
+    "product_data": "{\"title\":\"Product with Media\",\"product_type\":\"Electronic Device\",\"category\":2,...}",  // JSON string with product data
+    "images": [<file1>, <file2>, ...],  // Multiple image files
+    "videos": [<file1>, <file2>, ...],  // Multiple video files
+    "video_titles": ["Demo Video", "How-to Guide", ...],  // Optional titles for videos
+    "brochures": [<file1>, <file2>, ...],  // Multiple brochure files
+    "brochure_titles": ["Product Brochure", "Technical Specs", ...]  // Optional titles for brochures
+}
+```
+
+Response: Full product details including all uploaded media, in the same format as Get Product Details
+
+PRODUCT REVIEWS
+-------------
+
+1. List Product Reviews
+--------------------
+Endpoint: /products/{product_id}/reviews/
+Method: GET
+Authentication: Required
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "rating": 5,
+        "comment": "Excellent product, very durable and powerful!",
+        "user": 3,
+        "user_info": {
+            "id": 3,
+            "email": "customer@example.com",
+            "full_name": "Customer User",
+            "company_name": "Customer Company",
+            "atlas_id": "ATLCU12345",
+            "profile_image": "profile_images/customer.jpg"
+        },
+        "created_at": "2023-10-25T14:30:00Z",
+        "updated_at": "2023-10-25T14:30:00Z"
+    },
+    ...
+]
+```
+
+2. Add Review to Product
+---------------------
+Endpoint: /products/{product_id}/reviews/
+Method: POST
+Authentication: Required
+Content-Type: application/json
+Payload:
+```
+{
+    "rating": 4,
+    "comment": "Good product, meets all my requirements."
+}
+```
+
+Response:
+```
+{
+    "id": 2,
+    "rating": 4,
+    "comment": "Good product, meets all my requirements.",
+    "user": 3,
+    "user_info": {
+        "id": 3,
+        "email": "customer@example.com",
+        "full_name": "Customer User",
+        "company_name": "Customer Company",
+        "atlas_id": "ATLCU12345",
+        "profile_image": "profile_images/customer.jpg"
+    },
+    "created_at": "2023-10-26T11:30:00Z",
+    "updated_at": "2023-10-26T11:30:00Z"
+}
+```
+
+3. Get Review Details
+------------------
+Endpoint: /products/{product_id}/reviews/{id}/
+Method: GET
+Authentication: Required
+
+Response: Same as in the response for Add Review to Product
+
+4. Update Review
+-------------
+Endpoint: /products/{product_id}/reviews/{id}/
+Method: PUT/PATCH
+Authentication: Required (Only review owner or admin)
+Content-Type: application/json
+Payload:
+```
+{
+    "rating": 5,
+    "comment": "Updated review: This product exceeded my expectations after extended use!"
+}
+```
+
+Response: Updated review details
+
+5. Delete Review
+-------------
+Endpoint: /products/{product_id}/reviews/{id}/
+Method: DELETE
+Authentication: Required (Only review owner or admin)
+
+Response: 204 No Content
+
+RELATED PRODUCTS
+--------------
+
+1. List Related Products
+---------------------
+Endpoint: /products/{product_id}/related/
+Method: GET
+Authentication: Required
+Description: Get a list of products related to the specified product
+
+Response: List of related products in the same format as List All Products
+
+2. Add Related Product
+-------------------
+Endpoint: /products/{product_id}/related/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Content-Type: application/json
+Payload:
+```
+{
+    "related_product_id": 2
+}
+```
+
+Response:
+```
+{
+    "detail": "Related product added."
+}
+```
+
+3. Remove Related Product
+----------------------
+Endpoint: /products/{product_id}/related/{related_id}/
+Method: DELETE
+Authentication: Required (Only product owner or admin)
+Description: Remove the relationship between the product and the specified related product
+
+Response:
+```
+{
+    "detail": "Related product removed."
+}
+```
+
+PRODUCT BROCHURES
+---------------
+
+1. List Product Brochures
+----------------------
+Endpoint: /products/{product_id}/brochures/
+Method: GET
+Authentication: Required
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "file": "https://cloudinary.url/to/brochure.pdf",
+        "title": "Product Brochure",
+        "created_at": "2023-10-20T08:45:00Z"
+    },
+    ...
+]
+```
+
+2. Upload Brochure to Product
+--------------------------
+Endpoint: /products/{product_id}/brochures/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Content-Type: multipart/form-data
+Payload:
+```
+{
+    "file": <file>,  // PDF or document file
+    "title": "Technical Specifications"  // Optional
+}
+```
+
+Response:
+```
+{
+    "id": 2,
+    "file": "https://cloudinary.url/to/specs.pdf",
+    "title": "Technical Specifications",
+    "created_at": "2023-10-26T12:45:00Z"
+}
+```
+
+3. Get Brochure Details
+--------------------
+Endpoint: /products/{product_id}/brochures/{id}/
+Method: GET
+Authentication: Required
+
+Response: Same as in the response for Upload Brochure to Product
+
+4. Delete Brochure
+---------------
+Endpoint: /products/{product_id}/brochures/{id}/
+Method: DELETE
+Authentication: Required (Only product owner or admin)
+
+Response: 204 No Content
+
+LEGACY MEDIA ENDPOINTS (DEPRECATED)
+---------------------------------
+
+NOTE: These endpoints are maintained for backward compatibility only and will be removed in a future release. Please use the unified ProductMedia endpoints instead.
+
+1. List Product Images
+-------------------
+Endpoint: /products/{product_id}/images/
+Method: GET
+Authentication: Required
+
+2. Upload Image to Product
+-----------------------
+Endpoint: /products/{product_id}/images/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Content-Type: multipart/form-data
+Payload:
+```
+{
+    "image": <file>,
+    "is_primary": false  // Optional
+}
+```
+
+3. Set Image as Primary
+--------------------
+Endpoint: /products/{product_id}/images/{id}/set_primary/
+Method: POST
+Authentication: Required (Only product owner or admin)
+
+4. List Product Videos
+-------------------
+Endpoint: /products/{product_id}/videos/
+Method: GET
+Authentication: Required
+
+5. Upload Video to Product
+-----------------------
+Endpoint: /products/{product_id}/videos/
+Method: POST
+Authentication: Required (Only product owner or admin)
+Content-Type: multipart/form-data
+Payload:
+```
+{
+    "video": <file>,
+    "title": "Product Demo"  // Optional
+}
+```
+
+===== PRODUCT CATEGORY API =====
+Base URL: http://localhost:8000/api/products/
+
+CATEGORY ENDPOINTS
+-----------------
+
+1. List All Categories
+---------------------
+Endpoint: /categories/
+Method: GET
+Authentication: Required
+Query Parameters (optional):
+- search: Search by name or description
+- ordering: Order by name, created_at
+- parent: Filter by parent category ID (use null to get only root categories)
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "name": "Machines",
+        "slug": "machines"
+    },
+    {
+        "id": 2,
+        "name": "Electronics",
+        "slug": "electronics"
+    }
+    ...
+]
+```
+
+2. Get Category Details
+----------------------
+Endpoint: /categories/{id}/
+Method: GET
+Authentication: Required
+
+Response:
+```
+{
+    "id": 1,
+    "name": "Machines",
+    "description": "All industrial and home machines",
+    "slug": "machines",
+    "parent": null,
+    "parent_info": null,
+    "children": [
+        {
+            "id": 5,
+            "name": "Industrial Machines",
+            "slug": "industrial-machines"
+        },
+        {
+            "id": 6,
+            "name": "Home Appliances",
+            "slug": "home-appliances"
+        }
+    ],
+    "created_by": 1,
+    "created_by_info": {
+        "id": 1,
+        "email": "admin@example.com",
+        "full_name": "Admin User",
+        "company_name": "Atlas Inc",
+        "atlas_id": "ATLSD12345",
+        "profile_image": "profile_images/admin.jpg"
+    },
+    "created_at": "2023-10-20T08:30:00Z",
+    "updated_at": "2023-10-20T08:30:00Z"
+}
+```
+
+3. Get Root Categories (Top Level Categories)
+-------------------------------------------
+Endpoint: /categories/root_categories/
+Method: GET
+Authentication: Required
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "name": "Machines",
+        "slug": "machines"
+    },
+    {
+        "id": 2,
+        "name": "Electronics",
+        "slug": "electronics"
+    }
+    ...
+]
+```
+
+4. Get Subcategories (Children of a Category)
+-------------------------------------------
+Endpoint: /categories/{id}/subcategories/
+Method: GET
+Authentication: Required
+
+Response:
+```
+[
+    {
+        "id": 5,
+        "name": "Industrial Machines",
+        "slug": "industrial-machines"
+    },
+    {
+        "id": 6,
+        "name": "Home Appliances",
+        "slug": "home-appliances"
+    }
+    ...
+]
+```
+
+5. Get Ancestors (Parent Hierarchy) of a Category
+-----------------------------------------------
+Endpoint: /categories/{id}/ancestors/
+Method: GET
+Authentication: Required
+
+Response:
+```
+[
+    {
+        "id": 1,
+        "name": "Machines",
+        "slug": "machines"
+    },
+    {
+        "id": 5,
+        "name": "Industrial Machines",
+        "slug": "industrial-machines"
+    }
+]
+```
+
+6. Create New Category
+---------------------------------
+Endpoint: /categories/
+Method: POST
+Authentication: Required
+Payload:
+```
+{
+    "name": "Drilling Machines",
+    "description": "Industrial drilling machines for manufacturing",
+    "parent": 5
+}
+```
+
+Response:
+```
+{
+    "id": 10,
+    "name": "Drilling Machines",
+    "description": "Industrial drilling machines for manufacturing",
+    "slug": "drilling-machines",
+    "parent": 5,
+    "parent_info": {
+        "id": 5,
+        "name": "Industrial Machines",
+        "slug": "industrial-machines"
+    },
+    "children": [],
+    "created_by": 1,
+    "created_by_info": {
+        "id": 1,
+        "email": "admin@example.com",
+        "full_name": "Admin User",
+        "company_name": "Atlas Inc",
+        "atlas_id": "ATLSD12345",
+        "profile_image": "profile_images/admin.jpg"
+    },
+    "created_at": "2023-10-20T15:45:00Z",
+    "updated_at": "2023-10-20T15:45:00Z"
+}
+```
+
+7. Update Category
+-----------------------------
+Endpoint: /categories/{id}/
+Method: PUT/PATCH
+Authentication: Required (Only creator or admin)
+Payload:
+```
+{
+    "name": "Drilling Equipment",
+    "description": "Updated description for drilling equipment",
+    "parent": 5
+}
+```
+
+Response:
+```
+{
+    "id": 10,
+    "name": "Drilling Equipment",
+    "description": "Updated description for drilling equipment",
+    "slug": "drilling-equipment",
+    "parent": 5,
+    "parent_info": {
+        "id": 5,
+        "name": "Industrial Machines",
+        "slug": "industrial-machines"
+    },
+    "children": [],
+    "created_by": 1,
+    "created_by_info": {
+        "id": 1,
+        "email": "admin@example.com",
+        "full_name": "Admin User",
+        "company_name": "Atlas Inc",
+        "atlas_id": "ATLSD12345",
+        "profile_image": "profile_images/admin.jpg"
+    },
+    "created_at": "2023-10-20T15:45:00Z",
+    "updated_at": "2023-10-20T16:20:00Z"
+}
+```
+
+8. Delete Category
+-----------------------------
+Endpoint: /categories/{id}/
+Method: DELETE
+Authentication: Required (Only creator or admin)
+
+Response:
+204 No Content
+
+Notes:
+- Any authenticated user can create categories
+- Only the creator or admin users can update or delete categories
+- Categories support hierarchical relationships with parent-child structure
+- When creating a mega menu in the frontend, use the root_categories endpoint to get top-level categories
+- For each top-level category, you can use the subcategories endpoint to get its children
+- This hierarchy can be used to create a multi-level nested category tree/menu
+
+=== CATEGORY GROUP ENDPOINTS ===
+
+These endpoints allow management of category groups, which are used to organize product categories into logical collections.
+
+1. List All Category Groups
+   - Endpoint: /api/products/category-groups/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get a list of all category groups
+   - Query Parameters:
+     - search: Search by name or description
+     - ordering: Order results by name or created_at
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "name": "Electronics",
+         "slug": "electronics"
+       },
+       {
+         "id": 2,
+         "name": "Home Appliances",
+         "slug": "home-appliances"
+       },
+       ...
+     ]
+     ```
+   - Notes:
+     - This endpoint returns a simplified list of category groups
+     - All authenticated users can access this endpoint
+
+2. Get Category Group Details
+   - Endpoint: /api/products/category-groups/{id}/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get detailed information about a specific category group
+   - Response (200 OK):
+     ```
+     {
+       "id": 1,
+       "name": "Electronics",
+       "description": "Electronic devices and accessories",
+       "slug": "electronics",
+       "created_by_info": {
+         "id": 1,
+         "email": "admin@example.com",
+         "full_name": "Admin User"
+       },
+       "created_at": "2023-05-15T10:30:00Z",
+       "updated_at": "2023-05-15T10:30:00Z"
+     }
+     ```
+   - Notes:
+     - This endpoint returns detailed information about a category group
+     - All authenticated users can access this endpoint
+
+3. Create Category Group
+   - Endpoint: /api/products/category-groups/
+   - Method: POST
+   - Authentication: Required
+   - Description: Create a new category group
+   - Request Body:
+     ```
+     {
+       "name": "Office Supplies",
+       "description": "Office stationery and supplies"
+     }
+     ```
+   - Response (201 Created):
+     ```
+     {
+       "id": 3,
+       "name": "Office Supplies",
+       "description": "Office stationery and supplies",
+       "slug": "office-supplies",
+       "created_by_info": {
+         "id": 1,
+         "email": "admin@example.com",
+         "full_name": "Admin User"
+       },
+       "created_at": "2023-05-16T09:45:00Z",
+       "updated_at": "2023-05-16T09:45:00Z"
+     }
+     ```
+   - Notes:
+     - Any authenticated user can create category groups
+     - The slug is automatically generated from the name
+     - The current user is automatically set as the creator
+
+4. Update Category Group
+   - Endpoint: /api/products/category-groups/{id}/
+   - Method: PUT/PATCH
+   - Authentication: Required (Only creator or admin)
+   - Description: Update an existing category group
+   - Request Body (PUT - full update):
+     ```
+     {
+       "name": "Office Equipment",
+       "description": "Office stationery, supplies, and equipment"
+     }
+     ```
+   - Request Body (PATCH - partial update):
+     ```
+     {
+       "description": "Office stationery, supplies, and equipment"
+     }
+     ```
+   - Response (200 OK):
+     ```
+     {
+       "id": 3,
+       "name": "Office Equipment",
+       "description": "Office stationery, supplies, and equipment",
+       "slug": "office-equipment",
+       "created_by_info": {
+         "id": 1,
+         "email": "admin@example.com",
+         "full_name": "Admin User"
+       },
+       "created_at": "2023-05-16T09:45:00Z",
+       "updated_at": "2023-05-16T10:15:00Z"
+     }
+     ```
+   - Notes:
+     - Only the creator or admin users can update category groups
+     - The slug is automatically updated if the name changes
+
+5. Delete Category Group
+   - Endpoint: /api/products/category-groups/{id}/
+   - Method: DELETE
+   - Authentication: Required (Only creator or admin)
+   - Description: Delete a category group
+   - Response (204 No Content)
+   - Notes:
+     - Only the creator or admin users can delete category groups
+     - Deleting a category group will not delete associated categories, but they will no longer be associated with any group
+
+6. List Categories in a Group
+   - Endpoint: /api/products/category-groups/{id}/categories/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get all categories belonging to a specific category group
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "name": "Laptops",
+         "slug": "laptops",
+         "group": 1,
+         "group_info": {
+           "id": 1,
+           "name": "Electronics",
+           "slug": "electronics"
+         }
+       },
+       {
+         "id": 2,
+         "name": "Smartphones",
+         "slug": "smartphones",
+         "group": 1,
+         "group_info": {
+           "id": 1,
+           "name": "Electronics",
+           "slug": "electronics"
+         }
+       },
+       ...
+     ]
+     ```
+   - Notes:
+     - This endpoint returns all categories that belong to the specified category group
+     - All authenticated users can access this endpoint
+
+7. Filter Categories by Group Slug
+   - Endpoint: /api/products/categories/by_group/
+   - Method: GET
+   - Authentication: Required
+   - Description: Get categories filtered by a group's slug
+   - Query Parameters:
+     - group_slug: The slug of the category group to filter by (required)
+   - Response (200 OK):
+     ```
+     [
+       {
+         "id": 1,
+         "name": "Laptops",
+         "slug": "laptops",
+         "group": 1,
+         "group_info": {
+           "id": 1,
+           "name": "Electronics",
+           "slug": "electronics"
+         }
+       },
+       {
+         "id": 2,
+         "name": "Smartphones",
+         "slug": "smartphones",
+         "group": 1,
+         "group_info": {
+           "id": 1,
+           "name": "Electronics",
+           "slug": "electronics"
+         }
+       },
+       ...
+     ]
+     ```
+   - Error Response (400 Bad Request):
+     ```
+     {
+       "detail": "Group slug parameter is required"
+     }
+     ```
+   - Notes:
+     - This endpoint requires a group_slug query parameter
+     - All authenticated users can access this endpoint
+
+# Location API Endpoints
+
+These endpoints provide geographical hierarchy data (Countries, States, and Local Governments) with APIs for cascading location selection.
+
+## 1. List All Countries
+
+Retrieves a list of all available countries.
+
+- **URL**: `/api/locations/countries/`
+- **Method**: `GET`
+- **Auth Required**: No
+- **Permissions**: None (Public)
+- **URL Parameters**: None
+- **Success Response (200 OK)**:
+  ```json
+  [
+    {
+      "code": "NG",
+      "name": "Nigeria",
+      "phone_code": "234",
+      "flag": "https://flagcdn.com/ng.svg"
+    },
+    {
+      "code": "US",
+      "name": "United States of America",
+      "phone_code": "+1",
+      "flag": "https://flagcdn.com/us.svg"
+    }
+  ]
+  ```
+- **Notes**: 
+  - Returns all active countries in the system
+  - Results are paginated
+
+## 2. Get States by Country
+
+Retrieves all states/regions for a specific country.
+
+- **URL**: `/api/locations/states/by-country/{country_code}/`
+- **Method**: `GET`
+- **Auth Required**: No
+- **Permissions**: None (Public)
+- **URL Parameters**: 
+  - `country_code`: Two-letter country code (ISO 3166-1 alpha-2)
+- **Success Response (200 OK)**:
+  ```json
+  [
+    {
+      "id": 1,
+      "name": "Abia",
+      "code": "AB",
+      "country": "NG",
+      "country_name": "Nigeria"
+    },
+    {
+      "id": 2,
+      "name": "Adamawa",
+      "code": "AD",
+      "country": "NG",
+      "country_name": "Nigeria"
+    }
+  ]
+  ```
+- **Error Response (404 Not Found)**:
+  ```json
+  {
+    "message": "No states found for the country code: XX"
+  }
+  ```
+- **Notes**:
+  - Only returns active states for the specified country
+  - For Nigeria (NG), complete state data is available
+
+## 3. Get Local Governments by State
+
+Retrieves all local government areas for a specific state.
+
+- **URL**: `/api/locations/local-governments/by-state/{state_id}/`
+- **Method**: `GET`
+- **Auth Required**: No
+- **Permissions**: None (Public)
+- **URL Parameters**:
+  - `state_id`: Database ID of the state
+- **Success Response (200 OK)**:
+  ```json
+  [
+    {
+      "id": 1,
+      "name": "Aba North",
+      "code": null,
+      "state": 1,
+      "state_name": "Abia, Nigeria"
+    },
+    {
+      "id": 2,
+      "name": "Aba South",
+      "code": null,
+      "state": 1,
+      "state_name": "Abia, Nigeria"
+    }
+  ]
+  ```
+- **Error Response (404 Not Found)**:
+  ```json
+  {
+    "message": "No local governments found for the state ID: 999"
+  }
+  ```
+- **Notes**:
+  - Only returns active local governments for the specified state
+  - Complete local government data is available for Nigerian states
+
+## Data Loading Commands
+
+To populate the location database with available data, use the following management commands:
+
+1. **Load Nigeria Data**:
+   ```bash
+   python manage.py load_nigeria_data
+   ```
+   This loads all Nigerian states and local government areas.
+
+2. **Load All Countries**:
+   ```bash
+   python manage.py load_countries
+   ```
+   This loads all countries from the django-countries package.
+
+For a complete setup, run both commands in this order.
+
+==========================================================
+Messaging API Endpoints
+==========================================================
+
+Base URL: /api/messages/
+
+1. Message Management
+-------------------
+
+1.1 Create Message
+POST /messages/
+Request:
+{
+    "recipient": "user_id",  // Optional if using other recipient identifiers
+    "recipient_email": "user@example.com",  // Optional
+    "recipient_atlas_id": "ATL12345675L",   // Optional
+    "recipient_name": "John Doe",           // Optional
+    "subject": "Message Subject",
+    "body": "<p>Message content with HTML formatting</p>",
+    "attachment": [file],                   // Optional
+    "related_product": product_id           // Optional
+}
+Response: 201 Created
+{
+    "id": 1,
+    "sender_details": {
+        "id": 1,
+        "email": "sender@example.com",
+        "atlas_id": "ATL123",
+        "first_name": "John",
+        "last_name": "Doe"
+    },
+    ...
+}
+
+1.2 List Messages
+GET /messages/
+Parameters:
+- page: Page number (default=1)
+- page_size: Items per page (default=20, max=100)
+- sent_time: Filter by sent time (today, this_week, this_month)
+- id_number: Filter by message ID
+- name_email: Search by name or email
+- status: Filter by status (unread, read, spam, flagged, reported, deleted)
+Response: 200 OK
+{
+    "count": 100,
+    "next": "http://api.example.com/messages/?page=2",
+    "previous": null,
+    "results": [...]
+}
+
+1.3 Get Message Detail
+GET /messages/{id}/
+Response: 200 OK
+{
+    "id": 1,
+    "sender_details": {...},
+    "recipient_details": {...},
+    "subject": "Message Subject",
+    "body": "Message content",
+    "attachment_url": "http://...",
+    "created_at": "2024-03-20T10:00:00Z",
+    "status": "unread",
+    ...
+}
+
+2. Message Actions
+----------------
+
+2.1 Reply to Message
+POST /messages/{id}/reply/
+Request:
+{
+    "body": "Reply message content",
+    "attachment": [file]  // Optional
+}
+Response: 201 Created
+
+2.2 Mark Message as Read
+POST /messages/{id}/mark_as_read/
+Response: 200 OK
+{
+    "status": "marked as read"
+}
+
+2.3 Mark Message as Unread
+POST /messages/{id}/mark_as_unread/
+Response: 200 OK
+{
+    "status": "marked as unread"
+}
+
+2.4 Mark Message as Spam
+POST /messages/{id}/mark_as_spam/
+Response: 200 OK
+{
+    "status": "marked as spam"
+}
+
+2.5 Flag Message
+POST /messages/{id}/flag/
+Response: 200 OK
+{
+    "status": "message flagged"
+}
+
+2.6 Report Message
+POST /messages/{id}/report/
+Response: 200 OK
+{
+    "status": "message reported"
+}
+
+2.7 Delete Message (Soft Delete)
+DELETE /messages/{id}/
+Response: 204 No Content
+
+3. Message Categories
+-------------------
+
+3.1 Get Inbox Messages
+GET /messages/inbox/
+Response: 200 OK
+{
+    "count": 50,
+    "next": null,
+    "previous": null,
+    "results": [...]
+}
+
+3.2 Get Sent Messages
+GET /messages/sent/
+Response: 200 OK
+
+3.3 Get Flagged Messages
+GET /messages/flagged/
+Response: 200 OK
+
+3.4 Get Reported Messages
+GET /messages/reported/
+Response: 200 OK
+
+3.5 Get Not Replied Messages
+GET /messages/not_replied/
+Response: 200 OK
+
+4. Message Statistics
+-------------------
+
+4.1 Get Message Statistics
+GET /messages/stats/
+Response: 200 OK
+{
+    "total_messages": 100,
+    "unread_count": 25,
+    "not_replied_count": 15,
+    "spam_count": 5,
+    "flagged_count": 3,
+    "reported_count": 2
+}
+
+5. Additional Features
+-------------------
+
+5.1 Rich Text Support
+- The message body supports HTML formatting
+- Compatible with common rich text editors (CKEditor, etc.)
+
+5.2 File Attachments
+- Supports multiple file formats
+- Files are stored securely using Cloudinary
+- Maximum file size: As configured in Django settings
+
+5.3 Message Threading
+- Messages are organized in threads
+- Parent-child relationship for replies
+- Easy tracking of conversation history
+
+5.4 Search and Filtering
+- Search by recipient name or email
+- Filter by message status
+- Filter by sent time
+- Filter by ID number
+
+6. Error Responses
+----------------
+
+400 Bad Request
+{
+    "error": "Validation error message"
+}
+
+401 Unauthorized
+{
+    "detail": "Authentication credentials were not provided."
+}
+
+404 Not Found
+{
+    "detail": "Message not found."
+}
+
+==========================================================
+
+6. Contact Seller
+----------------
+
+6.1 Submit Contact Request
+POST /products/{product_id}/contact/
+Request:
+{
+    "quantity": 100.00,
+    "unit_type": "pieces",  // Options: pieces, bags, boxes, foot, meter, pairs, reams, rolls, sets, square_meter, square_feet, tons, yards, others
+    "custom_unit": "pallets",  // Required only when unit_type is "others"
+    "sourcing_details": "Detailed requirements and specifications for the inquiry"
+}
+Response: 201 Created
+{
+    "id": 1,
+    "product": 123,
+    "quantity": 100.00,
+    "unit_type": "pieces",
+    "custom_unit": null,
+    "sourcing_details": "Detailed requirements and specifications for the inquiry",
+    "created_at": "2024-03-20T10:00:00Z"
+}
+
+Note: When a contact request is submitted, a message is automatically created in the messaging system:
+- The seller will receive a message in their inbox
+- Subject will be "Product Inquiry: [Product Title]"
+- Message body will include formatted details of the inquiry
+- The message will be linked to the product
+- Regular message features (read/unread, reply, etc.) are available
+
+6.2 List Contact Requests
+GET /products/{product_id}/contact/
+Response: 200 OK
+{
+    "count": 10,
+    "next": null,
+    "previous": null,
+    "results": [
+        {
+            "id": 1,
+            "product": 123,
+            "quantity": 100.00,
+            "unit_type": "pieces",
+            "custom_unit": null,
+            "sourcing_details": "Detailed requirements and specifications for the inquiry",
+            "created_at": "2024-03-20T10:00:00Z"
+        },
+        // ... more contact requests
+    ]
+}
+
+6.3 Get Contact Request Details
+GET /products/{product_id}/contact/{request_id}/
+Response: 200 OK
+{
+    "id": 1,
+    "product": 123,
+    "quantity": 100.00,
+    "unit_type": "pieces",
+    "custom_unit": null,
+    "sourcing_details": "Detailed requirements and specifications for the inquiry",
+    "created_at": "2024-03-20T10:00:00Z"
+}
+
+6.4 Update Contact Request
+PUT/PATCH /products/{product_id}/contact/{request_id}/
+Request:
+{
+    "quantity": 150.00,
+    "unit_type": "pieces",
+    "sourcing_details": "Updated requirements and specifications"
+}
+Response: 200 OK
+
+6.5 Delete Contact Request
+DELETE /products/{product_id}/contact/{request_id}/
+Response: 204 No Content
+
+Notes:
+- Authentication is required for all endpoints
+- Users can only see contact requests they've sent or received
+- Sellers cannot contact themselves about their own products
+- The product must exist and be active to submit a contact request
+- When unit_type is "others", custom_unit field is required
+
+==========================================================
