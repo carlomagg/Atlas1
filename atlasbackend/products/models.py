@@ -279,3 +279,38 @@ class ProductMedia(models.Model):
         
     def __str__(self):
         return f"{self.get_media_type_display()} for {self.product.title}"
+
+class ContactSellerRequest(models.Model):
+    """
+    Model for storing contact seller form submissions
+    """
+    UNIT_CHOICES = [
+        ('pieces', 'Pieces'),
+        ('bags', 'Bags'),
+        ('boxes', 'Boxes'),
+        ('foot', 'Foot'),
+        ('meter', 'Meter'),
+        ('pairs', 'Pairs'),
+        ('reams', 'Reams'),
+        ('rolls', 'Rolls'),
+        ('sets', 'Sets'),
+        ('square_meter', 'Square Meter'),
+        ('square_feet', 'Square Feet'),
+        ('tons', 'Tons'),
+        ('yards', 'Yards'),
+        ('others', 'Others'),
+    ]
+
+    product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name='contact_requests')
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='sent_contact_requests')
+    quantity = models.DecimalField(max_digits=10, decimal_places=2)
+    unit_type = models.CharField(max_length=20, choices=UNIT_CHOICES)
+    custom_unit = models.CharField(max_length=50, blank=True, null=True)  # For when unit_type is 'others'
+    sourcing_details = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        
+    def __str__(self):
+        return f"Contact request for {self.product.title} by {self.sender.email}"

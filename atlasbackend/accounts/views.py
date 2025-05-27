@@ -33,7 +33,12 @@ from .serializers import (
     BusinessVerificationDetailSerializer,
     BusinessVerificationListSerializer,
     BusinessVerificationResponseSerializer,
+<<<<<<< HEAD
     PublicUserSerializer
+=======
+    PublicUserSerializer,
+    ForgotPasswordOTPVerificationSerializer
+>>>>>>> 17ec1f4b7ae64e6aa0baf3bacc20c9e364001602
 )
 from .models import PreRegistration, AgentApplication, BusinessVerification
 from django.db import models
@@ -275,6 +280,7 @@ class ForgotPasswordView(APIView):
         
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+<<<<<<< HEAD
 class ResetPasswordView(APIView):
     permission_classes = [AllowAny]
     
@@ -287,6 +293,18 @@ class ResetPasswordView(APIView):
             
             try:
                 # Verify the OTP
+=======
+class VerifyForgotPasswordOTPView(APIView):
+    permission_classes = [AllowAny]
+    
+    def post(self, request):
+        serializer = ForgotPasswordOTPVerificationSerializer(data=request.data)
+        if serializer.is_valid():
+            email = serializer.validated_data['email']
+            otp = serializer.validated_data['otp']
+            
+            try:
+>>>>>>> 17ec1f4b7ae64e6aa0baf3bacc20c9e364001602
                 pre_reg = PreRegistration.objects.get(email=email)
                 
                 if pre_reg.is_verified:
@@ -305,15 +323,59 @@ class ResetPasswordView(APIView):
                         'message': 'OTP expired'
                     }, status=status.HTTP_400_BAD_REQUEST)
                 
+<<<<<<< HEAD
+=======
+                # Mark OTP as verified
+                pre_reg.is_verified = True
+                pre_reg.save()
+                
+                return Response({
+                    'message': 'OTP verified successfully'
+                }, status=status.HTTP_200_OK)
+                
+            except PreRegistration.DoesNotExist:
+                return Response({
+                    'message': 'Invalid email or OTP'
+                }, status=status.HTTP_400_BAD_REQUEST)
+                
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+class ResetPasswordView(APIView):
+    permission_classes = [AllowAny]
+    
+    def post(self, request):
+        serializer = ResetPasswordSerializer(data=request.data)
+        if serializer.is_valid():
+            new_password = serializer.validated_data['new_password']
+            
+            try:
+                # Find the most recent verified PreRegistration record
+                pre_reg = PreRegistration.objects.filter(
+                    is_verified=True
+                ).order_by('-otp_created_at').first()
+                
+                if not pre_reg:
+                    return Response({
+                        'message': 'Please verify your OTP first'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                email = pre_reg.email
+                
+>>>>>>> 17ec1f4b7ae64e6aa0baf3bacc20c9e364001602
                 # Find the user and reset password
                 try:
                     user = User.objects.get(email=email)
                     user.set_password(new_password)
                     user.save()
                     
+<<<<<<< HEAD
                     # Mark OTP as used
                     pre_reg.is_verified = True
                     pre_reg.save()
+=======
+                    # Clean up the pre-registration record
+                    pre_reg.delete()
+>>>>>>> 17ec1f4b7ae64e6aa0baf3bacc20c9e364001602
                     
                     return Response({
                         'message': 'Password reset successful'
@@ -323,12 +385,21 @@ class ResetPasswordView(APIView):
                     return Response({
                         'message': 'User not found'
                     }, status=status.HTTP_404_NOT_FOUND)
+<<<<<<< HEAD
                 
             except PreRegistration.DoesNotExist:
                 return Response({
                     'message': 'Invalid request'
                 }, status=status.HTTP_400_BAD_REQUEST)
         
+=======
+                    
+            except PreRegistration.DoesNotExist:
+                return Response({
+                    'message': 'Please verify your OTP first'
+                }, status=status.HTTP_400_BAD_REQUEST)
+                
+>>>>>>> 17ec1f4b7ae64e6aa0baf3bacc20c9e364001602
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class ChangePasswordView(APIView):

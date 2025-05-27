@@ -1,6 +1,9 @@
 ##################################################
 # ATLAS BACKEND API DOCUMENTATION
 ##################################################
+##################################################
+# ATLAS BACKEND API DOCUMENTATION
+##################################################
 
 ## IMPORTANT NOTICE ABOUT MEDIA UPLOADS
 The unified ProductMedia system is now the preferred way to handle all image and video uploads. 

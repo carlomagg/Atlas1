@@ -8,7 +8,8 @@ from .models import (
     ProductBrochure, 
     ProductReview,
     ProductSpecification,
-    ProductMedia
+    ProductMedia,
+    ContactSellerRequest
 )
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -329,3 +330,27 @@ class ProductApprovalSerializer(serializers.ModelSerializer):
         
         instance.save()
         return instance 
+
+
+class ContactSellerRequestSerializer(serializers.ModelSerializer):
+    """Serializer for contact seller form submissions"""
+    class Meta:
+        model = ContactSellerRequest
+        fields = [
+            'id', 'product', 'quantity', 'unit_type', 
+            'custom_unit', 'sourcing_details', 'created_at'
+        ]
+        read_only_fields = ['created_at']
+        
+    def validate(self, data):
+        # Validate that custom_unit is provided when unit_type is 'others'
+        if data.get('unit_type') == 'others' and not data.get('custom_unit'):
+            raise serializers.ValidationError({
+                'custom_unit': 'Custom unit is required when unit type is Others'
+            })
+        return data
+        
+    def create(self, validated_data):
+        # Set the sender as the current user
+        validated_data['sender'] = self.context['request'].user
+        return super().create(validated_data) 

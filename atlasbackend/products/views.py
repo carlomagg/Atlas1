@@ -19,7 +19,8 @@ from .models import (
     ProductVideo,
     ProductBrochure,
     ProductReview,
-    ProductMedia
+    ProductMedia,
+    ContactSellerRequest
 )
 from .serializers import (
     CategorySerializer,
@@ -34,7 +35,8 @@ from .serializers import (
     ProductBrochureSerializer,
     ProductReviewSerializer,
     ProductMediaSerializer,
-    ProductApprovalSerializer
+    ProductApprovalSerializer,
+    ContactSellerRequestSerializer
 )
 from django_filters.rest_framework import DjangoFilterBackend
 
@@ -1300,3 +1302,85 @@ class ProductApprovalView(generics.UpdateAPIView):
     #     from_email = settings.DEFAULT_FROM_EMAIL
     #     recipient_list = [product.seller.email]
     #     send_mail(subject, message, from_email, recipient_list, fail_silently=True) 
+
+
+class ContactSellerRequestViewSet(viewsets.ModelViewSet):
+    """
+    ViewSet for handling contact seller requests
+    """
+    serializer_class = ContactSellerRequestSerializer
+    permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        """
+        Filter contact requests:
+        - For sellers: show requests for their products
+        - For buyers: show their sent requests
+        """
+        user = self.request.user
+        if user.is_admin:
+            return ContactSellerRequest.objects.all()
+            
+        return ContactSellerRequest.objects.filter(
+            Q(product__seller=user) |  # Requests for user's products
+            Q(sender=user)  # Requests sent by user
+        )
+    
+    def create(self, request, *args, **kwargs):
+        # Get the product
+        product_id = self.kwargs.get('product_pk')
+        if not product_id:
+            return Response(
+                {"detail": "Product ID is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+            
+        # Check if product exists and is active
+        try:
+            product = Product.objects.get(id=product_id, is_active=True)
+        except Product.DoesNotExist:
+            return Response(
+                {"detail": "Product not found or inactive"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+            
+        # Prevent sellers from contacting themselves
+        if product.seller == request.user:
+            return Response(
+                {"detail": "You cannot contact yourself about your own product"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+            
+        # Add product to request data
+        request.data['product'] = product_id
+        
+        # Create the contact request
+        response = super().create(request, *args, **kwargs)
+        
+        if response.status_code == status.HTTP_201_CREATED:
+            # Get the created contact request
+            contact_request = ContactSellerRequest.objects.get(id=response.data['id'])
+            
+            # Create a message in the inbox
+            from messaging.models import Message
+            
+            # Format the message body with contact request details
+            unit = contact_request.custom_unit if contact_request.unit_type == 'others' else contact_request.get_unit_type_display()
+            message_body = f"""
+Product Inquiry Details:
+-----------------------
+Product: {product.title}
+Quantity: {contact_request.quantity} {unit}
+Sourcing Details: {contact_request.sourcing_details}
+            """
+            
+            # Create the message
+            Message.objects.create(
+                sender=request.user,
+                recipient=product.seller,
+                subject=f"Product Inquiry: {product.title}",
+                body=message_body,
+                related_product=product
+            )
+            
+        return response 

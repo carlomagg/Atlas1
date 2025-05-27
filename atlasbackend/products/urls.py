@@ -78,6 +78,19 @@ urlpatterns = [
     path('user-videos/', views.user_videos, name='user-videos'),
     path('user-videos/<int:user_id>/', views.user_videos, name='user-videos-by-id'),
     
+    # Direct access to nested resources
+    path('<int:product_pk>/contact/', views.ContactSellerRequestViewSet.as_view({
+        'post': 'create',
+        'get': 'list'
+    }), name='product-contact-seller'),
+    
+    path('<int:product_pk>/contact/<int:pk>/', views.ContactSellerRequestViewSet.as_view({
+        'get': 'retrieve',
+        'put': 'update',
+        'patch': 'partial_update',
+        'delete': 'destroy'
+    }), name='product-contact-seller-detail'),
+    
     # Include router URLs after explicit patterns to avoid conflicts
     path('', include(router.urls)),
     path('', include(products_router.urls)),

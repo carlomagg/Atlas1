@@ -31,6 +31,7 @@ urlpatterns = [
     path('api/admin/', include('admin_portal.urls')),
     path('api/products/', include('products.urls')),
     path('api/locations/', include('locations.urls')),
+    path('api/messages/', include('messaging.urls')),
 ]
 
 # Serve media files in development mode
