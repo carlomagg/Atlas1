@@ -20,10 +20,7 @@ class User(AbstractUser):
         ('RETAILER', 'Retailer'),
         ('MANUFACTURER', 'Manufacturer/Importer'),
         ('DISTRIBUTOR', 'Distributor/Wholesaler'),
-<<<<<<< HEAD
-=======
         ('AGENT', 'Agent'),
->>>>>>> 17ec1f4b7ae64e6aa0baf3bacc20c9e364001602
     ]
 
     TITLE_CHOICES = [

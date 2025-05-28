@@ -10,10 +10,7 @@ from .views import (
     LogoutView,
     ChangePasswordView,
     ForgotPasswordView,
-<<<<<<< HEAD
-=======
     VerifyForgotPasswordOTPView,
->>>>>>> 17ec1f4b7ae64e6aa0baf3bacc20c9e364001602
     ResetPasswordView,
     UserListView,
     UserDetailView,
@@ -54,10 +51,7 @@ urlpatterns = [
     # User password management
     path('change-password/', ChangePasswordView.as_view(), name='password-change'),
     path('forgot-password/', ForgotPasswordView.as_view(), name='forgot-password'),
-<<<<<<< HEAD
-=======
     path('verify-forgot-password-otp/', VerifyForgotPasswordOTPView.as_view(), name='verify-forgot-password-otp'),
->>>>>>> 17ec1f4b7ae64e6aa0baf3bacc20c9e364001602
     path('reset-password/', ResetPasswordView.as_view(), name='reset-password'),
     
     # User profile management

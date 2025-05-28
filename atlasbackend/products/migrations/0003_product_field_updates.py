@@ -2,9 +2,8 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('products', '0002_product_customer_feedback'),
+        ('products', '0001_initial'),
     ]
 
     operations = [

@@ -91,17 +91,11 @@ class ResendOTPSerializer(serializers.Serializer):
 class ForgotPasswordSerializer(serializers.Serializer):
     email = serializers.EmailField()
 
-<<<<<<< HEAD
-class ResetPasswordSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-    otp = serializers.CharField(max_length=4)
-=======
 class ForgotPasswordOTPVerificationSerializer(serializers.Serializer):
     email = serializers.EmailField()
     otp = serializers.CharField(max_length=4)
 
 class ResetPasswordSerializer(serializers.Serializer):
->>>>>>> 17ec1f4b7ae64e6aa0baf3bacc20c9e364001602
     new_password = serializers.CharField(write_only=True, required=True, validators=[validate_password])
     confirm_password = serializers.CharField(write_only=True, required=True)
 
