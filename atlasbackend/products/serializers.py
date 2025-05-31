@@ -223,75 +223,95 @@ class ProductDetailSerializer(serializers.ModelSerializer):
 class ProductCreateUpdateSerializer(serializers.ModelSerializer):
     """
     Serializer for creating and updating products
-    
-    This serializer handles product creation and updates, including nested specifications.
     """
-    specifications = ProductSpecificationSerializer(many=True, required=False, help_text="List of product specifications")
+    specifications = ProductSpecificationSerializer(many=True, required=False)
     
     class Meta:
         model = Product
         fields = [
-            'id', 'title', 'product_type', 'keywords', 'article_model_no',
-            'category', 'description', 'specification', 'specifications',
-            'production_capacity', 'packaging_delivery', 'benefits', 
-            'others', 'customer_feedback', 'questions_answers', 
-            'seller', 'is_active', 'is_featured', 'status'
+            'id', 'title', 'description', 'category', 'subcategory',
+            'price', 'currency', 'minimum_order_quantity', 'unit_type',
+            'custom_unit', 'specifications', 'seller', 'status',
+            'rejection_reason', 'is_featured', 'is_active'
         ]
-        read_only_fields = ['id']
+        read_only_fields = ['status', 'rejection_reason']
         extra_kwargs = {
-            'title': {'help_text': 'Product title'},
-            'product_type': {'help_text': 'Type of product'},
-            'keywords': {'help_text': 'Comma separated keywords for SEO', 'required': False},
-            'article_model_no': {'help_text': 'Product model number', 'required': False},
-            'category': {'help_text': 'Product category ID'},
-            'description': {'help_text': 'Detailed product description', 'required': False},
-            'specification': {'help_text': 'Technical specifications text', 'required': False},
-            'production_capacity': {'help_text': 'Production capacity details', 'required': False},
-            'packaging_delivery': {'help_text': 'Packaging and delivery information', 'required': False},
-            'benefits': {'help_text': 'Product benefits', 'required': False},
-            'others': {'help_text': 'Additional information', 'required': False},
-            'customer_feedback': {'help_text': 'Customer feedback', 'required': False},
-            'questions_answers': {'help_text': 'Frequently asked questions', 'required': False},
-            'seller': {'help_text': 'User ID of the seller', 'required': False},
-            'is_active': {'help_text': 'Whether the product is active', 'required': False},
-            'is_featured': {'help_text': 'Whether the product is featured', 'required': False},
-            'status': {'help_text': 'Product status (PENDING, APPROVED, REJECTED)', 'required': False}
+            'title': {
+                'error_messages': {
+                    'required': 'Please provide a title for your product.',
+                    'blank': 'The product title cannot be empty.',
+                    'max_length': 'The title is too long. Please keep it under {max_length} characters.'
+                }
+            },
+            'description': {
+                'error_messages': {
+                    'required': 'Please provide a description for your product.',
+                    'blank': 'The product description cannot be empty.'
+                }
+            },
+            'category': {
+                'error_messages': {
+                    'required': 'Please select a category for your product.',
+                    'does_not_exist': 'The selected category does not exist. Please choose a valid category.'
+                }
+            },
+            'price': {
+                'error_messages': {
+                    'required': 'Please specify the price for your product.',
+                    'invalid': 'Please enter a valid price amount.',
+                    'min_value': 'The price cannot be negative.'
+                }
+            },
+            'minimum_order_quantity': {
+                'error_messages': {
+                    'required': 'Please specify the minimum order quantity.',
+                    'invalid': 'Please enter a valid quantity.',
+                    'min_value': 'The minimum order quantity must be at least 1.'
+                }
+            },
+            'unit_type': {
+                'error_messages': {
+                    'required': 'Please select a unit type for your product.',
+                    'invalid_choice': 'Please select a valid unit type from the available options.'
+                }
+            }
         }
     
-    def create(self, validated_data):
-        specifications_data = validated_data.pop('specifications', [])
-        product = Product.objects.create(**validated_data)
-        
-        # Create specifications
-        for spec_data in specifications_data:
-            ProductSpecification.objects.create(product=product, **spec_data)
-        
-        return product
-    
-    def update(self, instance, validated_data):
-        specifications_data = validated_data.pop('specifications', [])
-        
-        # Update product fields
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
-        
-        # Handle specifications - clear existing and create new ones
-        if specifications_data:
-            instance.specifications.all().delete()
-            for spec_data in specifications_data:
-                ProductSpecification.objects.create(product=instance, **spec_data)
-        
-        return instance
-        
     def validate(self, data):
-        """Ensure the category is valid"""
+        """Validate the product data"""
         # Validate if the seller is creating the product
         request = self.context.get('request')
         if request and hasattr(request, 'user'):
             if not request.user.is_admin and 'seller' in data and data['seller'].id != request.user.id:
-                raise serializers.ValidationError("You can only create products for yourself.")
-        return data 
+                raise serializers.ValidationError({
+                    "seller": "You can only create products for yourself."
+                })
+        
+        # Validate custom unit when unit type is 'others'
+        if data.get('unit_type') == 'others' and not data.get('custom_unit'):
+            raise serializers.ValidationError({
+                "custom_unit": "Please specify a custom unit type since you selected 'Others'."
+            })
+        
+        # Validate subcategory belongs to the selected category
+        category = data.get('category')
+        subcategory = data.get('subcategory')
+        if category and subcategory and subcategory.category != category:
+            raise serializers.ValidationError({
+                "subcategory": "The selected subcategory does not belong to the chosen category."
+            })
+        
+        return data
+    
+    def validate_specifications(self, value):
+        """Validate product specifications"""
+        if value:
+            for spec in value:
+                if not spec.get('name'):
+                    raise serializers.ValidationError("Each specification must have a name.")
+                if not spec.get('value'):
+                    raise serializers.ValidationError("Each specification must have a value.")
+        return value
 
 
 class ProductApprovalSerializer(serializers.ModelSerializer):

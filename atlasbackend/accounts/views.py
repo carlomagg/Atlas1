@@ -47,11 +47,17 @@ def generate_otp():
     return ''.join(random.choices(string.digits, k=4))
 
 def send_otp_email(email, otp):
-    subject = 'Email Verification OTP'
-    message = f'Your OTP for email verification is: {otp}'
-    from_email = settings.DEFAULT_FROM_EMAIL
-    recipient_list = [email]
-    send_mail(subject, message, from_email, recipient_list)
+    try:
+        subject = 'Email Verification OTP'
+        message = f'Your OTP for email verification is: {otp}'
+        from_email = settings.DEFAULT_FROM_EMAIL
+        recipient_list = [email]
+        send_mail(subject, message, from_email, recipient_list)
+    except Exception as e:
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.error(f"Failed to send OTP email: {str(e)}")
+        raise  # Re-raise the exception after logging
 
 def send_reset_otp_email(email, otp):
     subject = 'Password Reset OTP'
@@ -64,37 +70,58 @@ class InitialRegistrationView(APIView):
     permission_classes = [AllowAny]
     
     def post(self, request):
-        serializer = InitialRegistrationSerializer(data=request.data)
-        if serializer.is_valid():
-            email = serializer.validated_data['email']
-            
-            # Check if email already registered as a full user
-            if User.objects.filter(email=email).exists():
+        try:
+            serializer = InitialRegistrationSerializer(data=request.data)
+            if serializer.is_valid():
+                email = serializer.validated_data['email']
+                
+                # Check if email already registered as a full user
+                if User.objects.filter(email=email).exists():
+                    return Response({
+                        'message': 'Email already registered'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                # Generate new OTP
+                otp = generate_otp()
+                
+                try:
+                    # Get existing pre-registration if it exists
+                    pre_reg = PreRegistration.objects.get(email=email)
+                    # Update with new OTP
+                    pre_reg.otp = otp
+                    pre_reg.otp_created_at = timezone.now()
+                    pre_reg.is_verified = False
+                    pre_reg.save()
+                except PreRegistration.DoesNotExist:
+                    # Create new pre-registration if it doesn't exist
+                    pre_reg = PreRegistration.objects.create(
+                        email=email,
+                        otp=otp,
+                        otp_created_at=timezone.now(),
+                        is_verified=False
+                    )
+                
+                try:
+                    # Send OTP email
+                    send_otp_email(email, otp)
+                except Exception as e:
+                    # If email sending fails, delete the pre-registration record
+                    pre_reg.delete()
+                    return Response({
+                        'message': f'Failed to send OTP email: {str(e)}'
+                    }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+                
                 return Response({
-                    'message': 'Email already registered'
-                }, status=status.HTTP_400_BAD_REQUEST)
-            
-            # Generate and save OTP
-            otp = generate_otp()
-            
-            # Make sure to clean up any existing pre-registration records first
-            # This ensures we don't get issues with duplicate pre-registrations
-            PreRegistration.objects.filter(email=email).delete()
-            
-            pre_reg = PreRegistration.objects.create(
-                email=email,
-                otp=otp,
-                otp_created_at=timezone.now(),
-                is_verified=False
-            )
-            
-            # Send OTP email
-            send_otp_email(email, otp)
-            
+                    'message': 'OTP sent successfully'
+                }, status=status.HTTP_200_OK)
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Registration error: {str(e)}")
             return Response({
-                'message': 'OTP sent successfully'
-            }, status=status.HTTP_200_OK)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                'message': f'Registration failed: {str(e)}'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 class VerifyOTPView(APIView):
     permission_classes = [AllowAny]
@@ -177,24 +204,36 @@ class ResendOTPView(APIView):
         if serializer.is_valid():
             email = serializer.validated_data['email']
             
-            # Check if email already registered as a full user
-            if User.objects.filter(email=email).exists():
-                return Response({
-                    'message': 'Email already registered'
-                }, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                # Get existing pre-registration if it exists
+                pre_reg = PreRegistration.objects.get(email=email)
                 
-            # Clean up existing pre-reg and create a new one
-            PreRegistration.objects.filter(email=email).delete()
+                # Check if email is already registered as a full user
+                if User.objects.filter(email=email).exists():
+                    return Response({
+                        'message': 'Email already registered'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                # Generate new OTP
+                otp = generate_otp()
+                
+                # Update existing pre-registration with new OTP
+                pre_reg.otp = otp
+                pre_reg.otp_created_at = timezone.now()
+                pre_reg.is_verified = False
+                pre_reg.save()
+                
+            except PreRegistration.DoesNotExist:
+                # If no pre-registration exists, create a new one
+                otp = generate_otp()
+                pre_reg = PreRegistration.objects.create(
+                    email=email,
+                    otp=otp,
+                    otp_created_at=timezone.now(),
+                    is_verified=False
+                )
             
-            # Generate new OTP and create pre-registration record
-            otp = generate_otp()
-            pre_reg = PreRegistration.objects.create(
-                email=email,
-                otp=otp,
-                otp_created_at=timezone.now(),
-                is_verified=False
-            )
-            
+            # Send new OTP email
             send_otp_email(email, otp)
             
             return Response({
@@ -228,7 +267,8 @@ class LoginView(APIView):
                 return Response({
                     'refresh': str(refresh),
                     'access': str(refresh.access_token),
-                    'user': user_data
+                    'user': user_data,
+                    'message': 'Login successful'
                 }, status=status.HTTP_200_OK)
                 
             except User.DoesNotExist:

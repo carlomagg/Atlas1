@@ -14,6 +14,11 @@ class InitialRegistrationSerializer(serializers.ModelSerializer):
     class Meta:
         model = PreRegistration
         fields = ('email',)
+        extra_kwargs = {
+            'email': {
+                'validators': []  # Remove unique validator
+            }
+        }
 
 class OTPVerificationSerializer(serializers.Serializer):
     email = serializers.EmailField()
@@ -39,7 +44,9 @@ class CompleteRegistrationSerializer(CountryFieldMixin, serializers.ModelSeriali
 
     def validate(self, attrs):
         if attrs['password'] != attrs['confirm_password']:
-            raise serializers.ValidationError({"password": "Password fields didn't match."})
+            raise serializers.ValidationError({
+                "password": "The passwords you entered don't match. Please try again."
+            })
         
         # Validate that phone number country code matches the selected country 
         try:
@@ -56,13 +63,16 @@ class CompleteRegistrationSerializer(CountryFieldMixin, serializers.ModelSeriali
                 
                 if phone_country and phone_country != selected_country:
                     raise serializers.ValidationError({
-                        "phone_number": f"Phone number's country code must match the selected country. Expected {selected_country}, got {phone_country}."
+                        "phone_number": f"The phone number's country code ({phone_country}) doesn't match your selected country ({selected_country}). Please use a phone number from your selected country."
                     })
+        except phonenumbers.NumberParseException:
+            raise serializers.ValidationError({
+                "phone_number": "Please enter a valid phone number with country code (e.g., +1234567890)."
+            })
         except Exception as e:
-            # If there's any error in validation, log it but don't block the registration
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.warning(f"Phone number validation error: {e}")
+            raise serializers.ValidationError({
+                "phone_number": "Please enter a valid phone number for your selected country."
+            })
         
         return attrs
 
@@ -702,3 +712,111 @@ class BusinessVerificationResponseSerializer(serializers.ModelSerializer):
         
         instance.save()
         return instance
+
+class UserRegistrationSerializer(serializers.ModelSerializer):
+    confirm_password = serializers.CharField(write_only=True, required=True)
+    phone_number = PhoneNumberField(required=True)
+    
+    class Meta:
+        model = User
+        fields = [
+            'email', 'username', 'password', 'confirm_password', 'full_name',
+            'title', 'company_name', 'country', 'phone_number', 'business_type'
+        ]
+        extra_kwargs = {
+            'password': {
+                'write_only': True,
+                'error_messages': {
+                    'required': 'Please enter a password.',
+                    'blank': 'The password cannot be empty.',
+                    'min_length': 'Your password must be at least {min_length} characters long.'
+                }
+            },
+            'email': {
+                'error_messages': {
+                    'required': 'Please provide your email address.',
+                    'blank': 'Email address cannot be empty.',
+                    'invalid': 'Please enter a valid email address.',
+                    'unique': 'This email address is already registered. Please use a different email or try logging in.'
+                }
+            },
+            'full_name': {
+                'error_messages': {
+                    'required': 'Please provide your full name.',
+                    'blank': 'Full name cannot be empty.'
+                }
+            },
+            'company_name': {
+                'error_messages': {
+                    'required': 'Please provide your company name.',
+                    'blank': 'Company name cannot be empty.'
+                }
+            },
+            'title': {
+                'error_messages': {
+                    'required': 'Please select your title.',
+                    'invalid_choice': 'Please select a valid title from the available options.'
+                }
+            },
+            'country': {
+                'error_messages': {
+                    'required': 'Please select your country.',
+                    'invalid_choice': 'Please select a valid country from the list.'
+                }
+            },
+            'business_type': {
+                'error_messages': {
+                    'required': 'Please select your business type.',
+                    'invalid_choice': 'Please select a valid business type from the available options.'
+                }
+            }
+        }
+
+    def validate(self, attrs):
+        if attrs['password'] != attrs['confirm_password']:
+            raise serializers.ValidationError({
+                "password": "The passwords you entered don't match. Please try again."
+            })
+        
+        # Validate that phone number country code matches the selected country 
+        try:
+            phone_number = attrs.get('phone_number')
+            country = attrs.get('country')
+            
+            if phone_number and country:
+                # Convert the selected country to its two-letter code
+                selected_country = str(country)
+                
+                # Get phone number region
+                phone_obj = phonenumbers.parse(str(phone_number))
+                phone_country = phonenumbers.region_code_for_number(phone_obj)
+                
+                if phone_country and phone_country != selected_country:
+                    raise serializers.ValidationError({
+                        "phone_number": f"The phone number's country code ({phone_country}) doesn't match your selected country ({selected_country}). Please use a phone number from your selected country."
+                    })
+        except phonenumbers.NumberParseException:
+            raise serializers.ValidationError({
+                "phone_number": "Please enter a valid phone number with country code (e.g., +1234567890)."
+            })
+        except Exception as e:
+            raise serializers.ValidationError({
+                "phone_number": "Please enter a valid phone number for your selected country."
+            })
+        
+        return attrs
+
+    def create(self, validated_data):
+        validated_data.pop('confirm_password')
+        
+        # Generate a unique Atlas ID
+        atlas_id = generate_unique_atlas_id(User)
+        
+        # Email will be added in the view from the verified PreRegistration
+        user = User.objects.create_user(
+            username=self.context['email'],
+            email=self.context['email'],
+            atlas_id=atlas_id,  # Add the Atlas ID
+            **validated_data
+        )
+        return user

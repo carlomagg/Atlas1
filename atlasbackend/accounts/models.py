@@ -27,6 +27,7 @@ class User(AbstractUser):
         ('MR', 'Mr'),
         ('MRS', 'Mrs'),
         ('MS', 'Ms'),
+        ('MISS', 'Miss'),
         ('DR', 'Dr'),
     ]
 
@@ -46,7 +47,7 @@ class User(AbstractUser):
     ]
 
     email = models.EmailField(unique=True)
-    title = models.CharField(max_length=3, choices=TITLE_CHOICES)
+    title = models.CharField(max_length=4, choices=TITLE_CHOICES)
     full_name = models.CharField(max_length=255)
     company_name = models.CharField(max_length=255)
     country = CountryField()
