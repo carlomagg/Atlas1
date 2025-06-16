@@ -1,0 +1,156 @@
+.field-new_feature_key_0,
+.field-new_feature_name_0,
+.field-new_feature_value_0,
+.field-new_feature_key_1,
+.field-new_feature_name_1,
+.field-new_feature_value_1,
+.field-new_feature_key_2,
+.field-new_feature_name_2,
+.field-new_feature_value_2 {
+    display: inline-block;
+    margin-right: 20px;
+    vertical-align: top;
+}
+
+.field-new_feature_value_0,
+.field-new_feature_value_1,
+.field-new_feature_value_2 {
+    margin-bottom: 20px;
+}
+
+/* Style for existing feature fields */
+[class^="field-feature_key_"],
+[class^="field-feature_name_"],
+[class^="field-feature_value_"] {
+    display: inline-block;
+    margin-right: 20px;
+    vertical-align: top;
+}
+
+[class^="field-feature_value_"] {
+    margin-bottom: 20px;
+}
+
+/* Add visual separation between feature sets */
+.field-new_feature_value_0,
+.field-new_feature_value_1,
+.field-new_feature_value_2,
+[class^="field-feature_value_"] {
+    border-bottom: 1px solid #eee;
+    padding-bottom: 15px;
+}
+
+/* Make labels clearer */
+.field-box label {
+    font-weight: bold;
+    color: #666;
+}
+
+/* Add placeholders */
+input[name^="new_feature_key"],
+input[name^="feature_key"] {
+    width: 150px;
+}
+
+input[name^="new_feature_name"],
+input[name^="feature_name"] {
+    width: 200px;
+}
+
+input[name^="new_feature_value"],
+input[name^="feature_value"] {
+    width: 150px;
+}
+
+/* Help text styling */
+.help {
+    color: #666;
+    font-style: italic;
+    margin-top: 5px;
+}
+
+.feature-form {
+    border: 1px solid #eee;
+    padding: 15px;
+    margin-bottom: 15px;
+    border-radius: 4px;
+    background-color: #f9f9f9;
+}
+
+.feature-form:hover {
+    border-color: #ddd;
+    background-color: #fff;
+}
+
+.feature-form .form-row {
+    display: inline-block;
+    margin-right: 20px;
+    vertical-align: top;
+}
+
+.feature-form .form-row input {
+    width: 200px;
+}
+
+.feature-form .delete-row {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid #eee;
+}
+
+.add-feature-button {
+    display: inline-block;
+    padding: 8px 15px;
+    background-color: #417690;
+    color: white;
+    text-decoration: none;
+    border-radius: 4px;
+    margin-top: 10px;
+}
+
+.add-feature-button:hover {
+    background-color: #295570;
+}
+
+/* Field labels */
+.form-row label {
+    font-weight: bold;
+    color: #666;
+    display: block;
+    margin-bottom: 5px;
+}
+
+/* Error messages */
+.errorlist {
+    color: #ba2121;
+    margin-bottom: 5px;
+}
+
+/* Feature group styling */
+.feature-form {
+    position: relative;
+}
+
+.feature-form .delete-row {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+}
+
+.feature-form .delete-row label {
+    margin-left: 5px;
+    color: #999;
+}
+
+/* Responsive design */
+@media (max-width: 767px) {
+    .feature-form .form-row {
+        display: block;
+        margin-right: 0;
+        margin-bottom: 15px;
+    }
+
+    .feature-form .form-row input {
+        width: 100%;
+    }
+} 

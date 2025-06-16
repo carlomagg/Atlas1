@@ -7,7 +7,7 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from django.contrib.auth import get_user_model
 from django.db.models import Q, Count, Case, When, IntegerField
 from .models import Message
-from .serializers import MessageSerializer, MessageListSerializer
+from .serializers import MessageSerializer, MessageListSerializer, ProductMessageSerializer
 
 User = get_user_model()
 
@@ -116,3 +116,31 @@ class MessageViewSet(viewsets.ModelViewSet):
         message = self.get_object()
         message.soft_delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+        
+    @action(detail=False, methods=['get'])
+    def product_messages(self, request):
+        """
+        Retrieve all product-related messages (contact seller messages) for the current user.
+        This separates product inquiries from regular messages for easier management.
+        """
+        # Get messages where the user is either sender or recipient AND related_product is not null
+        messages = self.get_queryset().filter(
+            Q(recipient=request.user) | Q(sender=request.user),
+            related_product__isnull=False
+        ).select_related('related_product')
+        
+        # Optional filtering by product ID if provided
+        product_id = request.query_params.get('product_id')
+        if product_id:
+            messages = messages.filter(related_product_id=product_id)
+            
+        # Optional filtering by role (as sender or recipient)
+        role = request.query_params.get('role')
+        if role == 'sender':
+            messages = messages.filter(sender=request.user)
+        elif role == 'recipient':
+            messages = messages.filter(recipient=request.user)
+            
+        page = self.paginate_queryset(messages)
+        serializer = ProductMessageSerializer(page, many=True, context={'request': request})
+        return self.get_paginated_response(serializer.data)

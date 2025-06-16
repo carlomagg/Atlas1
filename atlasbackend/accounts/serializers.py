@@ -4,9 +4,12 @@ from django.core.exceptions import ValidationError
 from django.contrib.auth.password_validation import validate_password
 from phonenumber_field.serializerfields import PhoneNumberField
 from django_countries.serializers import CountryFieldMixin
-from .models import PreRegistration, AgentApplication, BusinessVerification, BusinessOwner
+from django_countries.serializer_fields import CountryField
+from .models import PreRegistration, AgentApplication, BusinessVerification, BusinessOwner, ReferralEarning
 from .utils import generate_unique_atlas_id
 import phonenumbers
+from django.db import models
+from django.utils import timezone
 
 User = get_user_model()
 
@@ -293,12 +296,21 @@ class AgentApplicationSerializer(serializers.ModelSerializer):
 
 class AdminAgentApplicationSerializer(serializers.ModelSerializer):
     """
-    Serializer for admins to create agent applications on behalf of users
+    Serializer for admins/agents to create agent applications on behalf of users
     """
-    user_id = serializers.IntegerField(write_only=True)
-    id_document = serializers.FileField(required=False)
+    user_id = serializers.IntegerField(write_only=True, required=False)
     user_email = serializers.EmailField(source='user.email', read_only=True)
     user_full_name = serializers.CharField(source='user.full_name', read_only=True)
+    
+    # New fields for user registration
+    email = serializers.EmailField(write_only=True, required=False)
+    password = serializers.CharField(write_only=True, required=False)
+    full_name = serializers.CharField(write_only=True, required=False)
+    phone_number = PhoneNumberField(write_only=True, required=False)
+    title = serializers.ChoiceField(choices=User.TITLE_CHOICES, write_only=True, required=False)
+    company_name = serializers.CharField(write_only=True, required=False)
+    country = CountryField(write_only=True, required=False, allow_blank=True)
+    business_type = serializers.ChoiceField(choices=User.BUSINESS_TYPES, write_only=True, required=False)
     
     class Meta:
         model = AgentApplication
@@ -307,30 +319,94 @@ class AdminAgentApplicationSerializer(serializers.ModelSerializer):
             'first_name', 'last_name', 'phone_number', 'email', 
             'address', 'bank_name', 'account_number', 'id_type', 
             'id_number', 'id_document', 'status', 'submitted_at', 
-            'updated_at', 'rejection_reason'
+            'updated_at', 'rejection_reason',
+            # New user registration fields
+            'password', 'full_name', 'title', 'company_name',
+            'country', 'business_type'
         ]
         read_only_fields = ['id', 'status', 'submitted_at', 'updated_at', 'rejection_reason']
     
+    def validate(self, attrs):
+        # Check if either user_id or all registration fields are provided
+        if 'user_id' not in attrs:
+            required_fields = ['email', 'password', 'full_name', 'title', 
+                             'company_name', 'country', 'business_type']
+            for field in required_fields:
+                if field not in attrs:
+                    raise serializers.ValidationError(f"{field} is required when creating a new user")
+        return attrs
+    
     def validate_user_id(self, value):
-        try:
-            User.objects.get(id=value)
-        except User.DoesNotExist:
-            raise serializers.ValidationError("User with this ID does not exist")
+        if value:
+            try:
+                user = User.objects.get(id=value)
+                # Check if user already has a pending or approved application
+                existing_application = AgentApplication.objects.filter(
+                    user=user,
+                    status__in=['PENDING', 'APPROVED']
+                ).first()
+                if existing_application:
+                    raise serializers.ValidationError(
+                        "This user already has a pending or approved agent application"
+                    )
+            except User.DoesNotExist:
+                raise serializers.ValidationError("User with this ID does not exist")
         return value
     
     def create(self, validated_data):
         # Get the admin/agent creating the application
-        admin = self.context['request'].user
+        creator = self.context['request'].user
         
-        # Get the user for whom the application is being created
-        user_id = validated_data.pop('user_id')
-        user = User.objects.get(id=user_id)
-        
-        # Set the user and created_by fields
-        validated_data['user'] = user
-        validated_data['created_by'] = admin
+        # Handle user creation if user_id is not provided
+        if 'user_id' not in validated_data:
+            # Extract user creation fields
+            user_fields = {
+                'email': validated_data.pop('email'),
+                'password': validated_data.pop('password'),
+                'full_name': validated_data.pop('full_name'),
+                'title': validated_data.pop('title'),
+                'company_name': validated_data.pop('company_name'),
+                'country': validated_data.pop('country'),
+                'business_type': validated_data.pop('business_type'),
+                'username': validated_data.pop('email')  # Use email as username
+            }
+            
+            # Create the user
+            user = User.objects.create_user(**user_fields)
+            
+            # Set the referring agent
+            if creator.is_agent and creator.is_agent_active:
+                user.agent_referred_by = creator
+                user.save()
+                
+                # Create signup bonus earning for the agent
+                ReferralEarning.objects.create(
+                    agent=creator,
+                    referred_user=user,
+                    earning_type='SIGNUP',
+                    amount=1000,  # Adjust the signup bonus amount as needed
+                    description=f"Signup bonus for registering user {user.email}"
+                )
+        else:
+            user = User.objects.get(id=validated_data.pop('user_id'))
         
         # Create the application
+        validated_data['user'] = user
+        validated_data['created_by'] = creator
+        
+        # If created by admin, automatically approve
+        if creator.is_admin:
+            validated_data['status'] = 'APPROVED'
+            validated_data['processed_at'] = timezone.now()
+            validated_data['processed_by'] = creator
+            
+            # Update user agent status
+            user.is_agent = True
+            user.is_agent_active = True
+            user.agent_approved_at = timezone.now()
+            user.agent_approved_by = creator
+            user.save()
+        
         application = AgentApplication.objects.create(**validated_data)
         return application
 
@@ -476,22 +552,34 @@ class BusinessOwnerSerializer(serializers.ModelSerializer):
     """
     Serializer for additional business owners in a business verification application
     """
+    photo_id = serializers.FileField(required=False)
+    photo_id_url = serializers.URLField(required=False)
+    
     class Meta:
         model = BusinessOwner
         fields = [
-            'ownership_percentage', 'phone_number', 'date_of_birth', 
+            'name', 'ownership_percentage', 'phone_number', 'date_of_birth', 
             'country_of_citizenship', 'national_id_number', 'country_of_residence',
             'home_address', 'state', 'relationship_to_company', 'local_government',
-            'city', 'photo_id'
+            'city', 'photo_id', 'photo_id_url'
         ]
+        
+    def validate(self, data):
+        if not (data.get('photo_id') or data.get('photo_id_url')):
+            raise serializers.ValidationError({
+                'photo_id': 'Please provide either a file upload or URL for photo ID'
+            })
+        return data
 
 class BusinessVerificationSerializer(serializers.ModelSerializer):
     """
     Serializer for submitting a business verification application
     """
     owners = BusinessOwnerSerializer(many=True, required=False)
-    certificate_of_incorporation = serializers.FileField(required=True)
-    photo_id = serializers.FileField(required=True)
+    certificate_of_incorporation = serializers.FileField(required=False)
+    certificate_of_incorporation_url = serializers.URLField(required=False)
+    photo_id = serializers.FileField(required=False)
+    photo_id_url = serializers.URLField(required=False)
     industry = serializers.ChoiceField(choices=[
         ('Electronics and Gadget', 'Electronics and Gadget'),
         ('Home & Living', 'Home & Living'),
@@ -528,16 +616,69 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
             'products_description',
             # Incorporation Details
             'company_registration_number', 'incorporation_type', 'certificate_of_incorporation',
+            'certificate_of_incorporation_url',
             # Applicant Details
             'are_you_an_owner_of_this_business', 'relationship_to_company', 'date_of_birth',
             'country_of_citizenship', 'national_id_number', 'country_of_residence',
             'home_address', 'applicant_state', 'applicant_local_government', 'applicant_city',
-            'photo_id',
+            'photo_id', 'photo_id_url',
             # Ownership
             'has_ownership_25_percent', 'ownership_status',
             # Owner details
             'owners'
         ]
+        extra_kwargs = {
+            'company_legal_name': {'required': True},
+            'industry': {'required': True},
+            'company_address': {'required': True},
+            'state': {'required': True},
+            'local_government': {'required': True},
+            'city': {'required': True},
+            'products_description': {'required': True},
+            'company_registration_number': {'required': True},
+            'incorporation_type': {'required': True},
+            'are_you_an_owner_of_this_business': {'required': True},
+            'relationship_to_company': {'required': True},
+            'date_of_birth': {'required': True},
+            'country_of_citizenship': {'required': True},
+            'national_id_number': {'required': True},
+            'country_of_residence': {'required': True},
+            'home_address': {'required': True},
+            'applicant_state': {'required': True},
+            'applicant_local_government': {'required': True},
+            'applicant_city': {'required': True},
+            'ownership_status': {'required': True}
+        }
+    
+    def validate(self, data):
+        errors = {}
+        
+        # Validate certificate of incorporation
+        if not (data.get('certificate_of_incorporation') or data.get('certificate_of_incorporation_url')):
+            errors['certificate_of_incorporation'] = 'Please provide either a file upload or URL for certificate of incorporation'
+        
+        # Validate photo ID
+        if not (data.get('photo_id') or data.get('photo_id_url')):
+            errors['photo_id'] = 'Please provide either a file upload or URL for photo ID'
+        
+        # Validate date format
+        try:
+            if data.get('date_of_birth'):
+                from datetime import datetime
+                datetime.strptime(str(data['date_of_birth']), '%Y-%m-%d')
+        except ValueError:
+            errors['date_of_birth'] = 'Date must be in YYYY-MM-DD format'
+        except TypeError:
+            errors['date_of_birth'] = 'Invalid date format'
+            
+        # Validate ownership information
+        if data.get('ownership_status') == 'YES_25_OR_MORE' and not data.get('owners', []):
+            errors['owners'] = 'At least one owner must be provided when ownership status is YES_25_OR_MORE'
+            
+        if errors:
+            raise serializers.ValidationError(errors)
+        
+        return data
     
     def create(self, validated_data):
         # Extract owners data if present
@@ -556,12 +697,111 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
             validated_data['has_ownership_25_percent'] = True
         else:
             validated_data['has_ownership_25_percent'] = False
+            
+        # Handle file uploads by converting them to Cloudinary resources
+        from cloudinary.uploader import upload
+        
+        # Handle certificate of incorporation file upload
+        if validated_data.get('certificate_of_incorporation'):
+            try:
+                result = upload(
+                    validated_data['certificate_of_incorporation'],
+                    folder='business_verification/certificates/',
+                    resource_type='raw',
+                    use_filename=True
+                )
+                # Store just the public_id
+                validated_data['certificate_of_incorporation'] = result['public_id']
+            except Exception as e:
+                raise serializers.ValidationError({
+                    'certificate_of_incorporation': f'Error uploading certificate: {str(e)}'
+                })
+        
+        # Handle photo ID file upload
+        if validated_data.get('photo_id'):
+            try:
+                result = upload(
+                    validated_data['photo_id'],
+                    folder='business_verification/photo_ids/',
+                    resource_type='image',
+                    use_filename=True
+                )
+                # Store just the public_id
+                validated_data['photo_id'] = result['public_id']
+            except Exception as e:
+                raise serializers.ValidationError({
+                    'photo_id': f'Error uploading photo ID: {str(e)}'
+                })
+        
+        # Handle file URLs by uploading them to Cloudinary
+        from cloudinary.uploader import upload
+        
+        # Handle certificate of incorporation
+        if validated_data.get('certificate_of_incorporation_url'):
+            try:
+                result = upload(
+                    validated_data['certificate_of_incorporation_url'],
+                    folder='business_verification/certificates/',
+                    resource_type='raw',
+                    use_filename=True
+                )
+                # Store just the public_id
+                validated_data['certificate_of_incorporation'] = result['public_id']
+                del validated_data['certificate_of_incorporation_url']
+            except Exception as e:
+                raise serializers.ValidationError({
+                    'certificate_of_incorporation': f'Error uploading certificate: {str(e)}'
+                })
+        
+        # Handle photo ID
+        if validated_data.get('photo_id_url'):
+            try:
+                result = upload(
+                    validated_data['photo_id_url'],
+                    folder='business_verification/photo_ids/',
+                    resource_type='image',
+                    use_filename=True
+                )
+                # Store just the public_id
+                validated_data['photo_id'] = result['public_id']
+                del validated_data['photo_id_url']
+            except Exception as e:
+                raise serializers.ValidationError({
+                    'photo_id': f'Error uploading photo ID: {str(e)}'
+                })
         
         # Create the verification record
         verification = BusinessVerification.objects.create(**validated_data)
         
         # Create the business owners
         for owner_data in owners_data:
+            # Handle owner photo ID if URL is provided
+            if owner_data.get('photo_id_url'):
+                result = upload(
+                    owner_data['photo_id_url'],
+                    folder='business_verification/owner_photo_ids/',
+                    resource_type='image',
+                    use_filename=True
+                )
+                # Store just the public_id
+                owner_data['photo_id'] = result['public_id']
+                del owner_data['photo_id_url']
+            # Handle direct file upload for owner photo ID
+            elif owner_data.get('photo_id'):
+                try:
+                    result = upload(
+                        owner_data['photo_id'],
+                        folder='business_verification/owner_photo_ids/',
+                        resource_type='image',
+                        use_filename=True
+                    )
+                    # Store just the public_id
+                    owner_data['photo_id'] = result['public_id']
+                except Exception as e:
+                    raise serializers.ValidationError({
+                        'owners': f'Error uploading owner photo ID: {str(e)}'
+                    })
+                
             BusinessOwner.objects.create(
                 business_verification=verification,
                 **owner_data
@@ -573,19 +813,25 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
         """Add certificate and photo URLs to the response"""
         representation = super().to_representation(instance)
         
+        # Import cloudinary url helper
+        from cloudinary.utils import cloudinary_url
+        
         # Add URLs for file fields if they exist
         if instance.certificate_of_incorporation:
-            representation['certificate_of_incorporation_url'] = instance.certificate_of_incorporation.url
+            url, options = cloudinary_url(str(instance.certificate_of_incorporation))
+            representation['certificate_of_incorporation_url'] = url
         
         if instance.photo_id:
-            representation['photo_id_url'] = instance.photo_id.url
+            url, options = cloudinary_url(str(instance.photo_id))
+            representation['photo_id_url'] = url
         
         # Include owner details with photo URLs
         owners_data = []
         for owner in instance.owners.all():
             owner_data = BusinessOwnerSerializer(owner).data
             if owner.photo_id:
-                owner_data['photo_id_url'] = owner.photo_id.url
+                url, options = cloudinary_url(str(owner.photo_id))
+                owner_data['photo_id_url'] = url
             owners_data.append(owner_data)
         
         representation['owners'] = owners_data
@@ -596,15 +842,17 @@ class BusinessOwnerDetailSerializer(serializers.ModelSerializer):
     """
     Serializer for displaying additional business owners details
     """
-    photo_id = serializers.SerializerMethodField()
+    photo_id_url = serializers.SerializerMethodField()
     
     class Meta:
         model = BusinessOwner
         fields = '__all__'
     
-    def get_photo_id(self, obj):
+    def get_photo_id_url(self, obj):
         if obj.photo_id:
-            return obj.photo_id.url
+            from cloudinary.utils import cloudinary_url
+            url, options = cloudinary_url(str(obj.photo_id))
+            return url
         return None
 
 class BusinessVerificationDetailSerializer(serializers.ModelSerializer):
@@ -630,12 +878,16 @@ class BusinessVerificationDetailSerializer(serializers.ModelSerializer):
     
     def get_certificate_of_incorporation_url(self, obj):
         if obj.certificate_of_incorporation:
-            return obj.certificate_of_incorporation.url
+            from cloudinary.utils import cloudinary_url
+            url, options = cloudinary_url(str(obj.certificate_of_incorporation))
+            return url
         return None
     
     def get_photo_id_url(self, obj):
         if obj.photo_id:
-            return obj.photo_id.url
+            from cloudinary.utils import cloudinary_url
+            url, options = cloudinary_url(str(obj.photo_id))
+            return url
         return None
     
     def get_processed_by_email(self, obj):
@@ -818,5 +1070,255 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             email=self.context['email'],
             atlas_id=atlas_id,  # Add the Atlas ID
             **validated_data
+        )
+        return user
+
+class ReferralEarningSerializer(serializers.ModelSerializer):
+    agent_email = serializers.EmailField(source='agent.email', read_only=True)
+    referred_user_email = serializers.EmailField(source='referred_user.email', read_only=True)
+    
+    class Meta:
+        model = ReferralEarning
+        fields = [
+            'id', 'agent_email', 'referred_user_email', 'earning_type',
+            'amount', 'description', 'created_at', 'payment_status',
+            'paid_at', 'transaction_reference'
+        ]
+        read_only_fields = ['id', 'created_at', 'paid_at', 'transaction_reference']
+
+class AgentReferralStatsSerializer(serializers.ModelSerializer):
+    total_referrals = serializers.SerializerMethodField()
+    active_referrals = serializers.SerializerMethodField()
+    total_earnings = serializers.DecimalField(source='total_referral_earnings', max_digits=10, decimal_places=2, read_only=True)
+    pending_earnings = serializers.SerializerMethodField()
+    referral_link = serializers.SerializerMethodField()
+    monthly_stats = serializers.SerializerMethodField()
+    earnings_by_type = serializers.SerializerMethodField()
+    link_status = serializers.SerializerMethodField()
+    recent_referrals = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = User
+        fields = [
+            'id', 'referral_code', 'referral_link_active', 'referral_link_expires_at',
+            'referral_link_payment_status', 'total_earnings', 'pending_earnings',
+            'total_referrals', 'active_referrals', 'referral_link', 'monthly_stats',
+            'earnings_by_type', 'link_status', 'recent_referrals'
+        ]
+        read_only_fields = fields
+    
+    def get_total_referrals(self, obj):
+        return User.objects.filter(agent_referred_by=obj).count()
+    
+    def get_active_referrals(self, obj):
+        return User.objects.filter(
+            agent_referred_by=obj,
+            is_agent=True,
+            is_agent_active=True
+        ).count()
+    
+    def get_pending_earnings(self, obj):
+        return ReferralEarning.objects.filter(
+            agent=obj,
+            payment_status='PENDING'
+        ).aggregate(total=models.Sum('amount'))['total'] or 0
+    
+    def get_referral_link(self, obj):
+        if obj.referral_code and obj.referral_link_active:
+            request = self.context.get('request')
+            if request:
+                domain = request.build_absolute_uri('/').rstrip('/')
+                return f"{domain}/register/?ref={obj.referral_code}"
+        return None
+    
+    def get_monthly_stats(self, obj):
+        current_month = timezone.now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        monthly_data = ReferralEarning.objects.filter(
+            agent=obj,
+            created_at__gte=current_month
+        ).aggregate(
+            total_earnings=models.Sum('amount'),
+            total_count=models.Count('id')
+        )
+        
+        return {
+            'current_month_earnings': monthly_data['total_earnings'] or 0,
+            'current_month_referrals': monthly_data['total_count'] or 0
+        }
+    
+    def get_earnings_by_type(self, obj):
+        earnings = ReferralEarning.objects.filter(agent=obj).values('earning_type').annotate(
+            total=models.Sum('amount'),
+            count=models.Count('id')
+        )
+        return {
+            item['earning_type']: {
+                'total': item['total'],
+                'count': item['count']
+            } for item in earnings
+        }
+    
+    def get_link_status(self, obj):
+        if not obj.referral_link_active:
+            return {
+                'status': 'inactive',
+                'message': 'Referral link is not active. Please make a payment to activate.'
+            }
+        
+        if obj.referral_link_expires_at:
+            now = timezone.now()
+            if obj.referral_link_expires_at < now:
+                return {
+                    'status': 'expired',
+                    'message': 'Your referral link has expired. Please renew to continue.'
+                }
+            
+            days_left = (obj.referral_link_expires_at - now).days
+            return {
+                'status': 'active',
+                'message': f'Your referral link is active with {days_left} days remaining.',
+                'days_remaining': days_left
+            }
+        
+        return {
+            'status': 'unknown',
+            'message': 'Unable to determine link status.'
+        }
+    
+    def get_recent_referrals(self, obj):
+        recent = User.objects.filter(
+            agent_referred_by=obj
+        ).order_by('-date_joined')[:5].values(
+            'id', 'email', 'full_name', 'date_joined', 'is_agent', 'is_agent_active'
+        )
+        
+        return [{
+            'id': user['id'],
+            'email': user['email'],
+            'full_name': user['full_name'],
+            'joined_at': user['date_joined'],
+            'is_agent': user['is_agent'],
+            'is_agent_active': user['is_agent_active']
+        } for user in recent]
+
+class ReferralLinkPaymentSerializer(serializers.Serializer):
+    payment_duration = serializers.IntegerField(min_value=1, help_text='Duration in months')
+    payment_amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    
+    def validate(self, attrs):
+        # Here you would calculate the payment amount based on duration
+        # This is just an example - adjust the pricing as needed
+        months = attrs['payment_duration']
+        attrs['payment_amount'] = months * 5000  # 5000 per month
+        return attrs
+
+class RegistrationSerializer(CountryFieldMixin, serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True)
+    referral_code = serializers.CharField(required=False, write_only=True)
+    country = CountryField(allow_blank=True)
+    phone_number = PhoneNumberField()
+    
+    class Meta:
+        model = User
+        fields = ['email', 'password', 'username', 'full_name', 'title', 'company_name',
+                 'country', 'phone_number', 'business_type', 'referral_code']
+        extra_kwargs = {
+            'password': {'write_only': True},
+            'username': {'required': False},  # We'll use email as username
+        }
+
+    def validate_referral_code(self, value):
+        if value:
+            try:
+                referring_agent = User.objects.get(
+                    referral_code=value,
+                    is_agent=True,
+                    is_agent_active=True,
+                    referral_link_active=True,
+                    referral_link_payment_status='PAID'
+                )
+                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
+                    raise serializers.ValidationError("This referral code has expired")
+                return value
+            except User.DoesNotExist:
+                raise serializers.ValidationError("Invalid or inactive referral code")
+        return value
+
+    def create(self, validated_data):
+        referral_code = validated_data.pop('referral_code', None)
+        username = validated_data.get('username', validated_data['email'])
+        validated_data['username'] = username
+        
+        # Create the user
+        user = User.objects.create_user(**validated_data)
+        
+        # Generate and set Atlas ID
+        atlas_id = generate_unique_atlas_id()
+        user.atlas_id = atlas_id
+        
+        # Handle referral if code was provided
+        if referral_code:
+            referring_agent = User.objects.get(referral_code=referral_code)
+            user.agent_referred_by = referring_agent
+            user.save()
+            
+            # Create signup bonus earning for the agent
+            ReferralEarning.objects.create(
+                agent=referring_agent,
+                referred_user=user,
+                earning_type='SIGNUP',
+                amount=1000,  # Adjust the signup bonus amount as needed
+                description=f"Signup bonus for referring user {user.email}"
+            )
+        
+        return user
+
+class AgentUserRegistrationSerializer(serializers.ModelSerializer):
+    """
+    Serializer for registering users through agents.
+    Similar to UserRegistrationSerializer but with additional validation for agent-based registration.
+    """
+    password = serializers.CharField(write_only=True)
+    confirm_password = serializers.CharField(write_only=True)
+    atlas_id = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = User
+        fields = ['email', 'password', 'confirm_password', 'full_name', 'phone_number', 'country', 'atlas_id']
+        extra_kwargs = {
+            'phone_number': {'required': True},
+            'country': {'required': True},
+            'full_name': {'required': True}
+        }
+
+    def validate(self, data):
+        # Password validation
+        if data['password'] != data['confirm_password']:
+            raise serializers.ValidationError({"password": "Passwords do not match"})
+        
+        # Email validation
+        email = data.get('email')
+        if User.objects.filter(email=email).exists():
+            raise serializers.ValidationError({"email": "User with this email already exists"})
+        
+        # Remove confirm_password from the data as we don't need it for creation
+        data.pop('confirm_password')
+        return data
+
+    def create(self, validated_data):
+        # Generate Atlas ID
+        atlas_id = generate_unique_atlas_id()
+        while User.objects.filter(atlas_id=atlas_id).exists():
+            atlas_id = generate_unique_atlas_id()
+
+        # Create user instance
+        user = User.objects.create_user(
+            email=validated_data['email'],
+            password=validated_data['password'],
+            full_name=validated_data['full_name'],
+            phone_number=validated_data['phone_number'],
+            country=validated_data['country'],
+            atlas_id=atlas_id,
+            is_active=True
         )
         return user

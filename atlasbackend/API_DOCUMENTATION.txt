@@ -855,6 +855,7 @@ Note: This performs a soft delete by setting is_active to false rather than actu
    - Method: POST
    - Authentication: Required
    - Description: Submit a business verification application
+   - Content-Type: multipart/form-data
    - Request Body:
      ```
      {
@@ -867,7 +868,7 @@ Note: This performs a soft delete by setting is_active to false rather than actu
        "products_description": "We provide software development and IT consulting services",
        "company_registration_number": "RC123456",
        "incorporation_type": "PRIVATE_LIMITED_COMPANY",  // Options: SOLE_PROPRIETORSHIP, PRIVATE_LIMITED_COMPANY, PUBLIC_LIMITED_COMPANY, PUBLIC_COMPANY_LIMITED_BY_GUARANTEE, PRIVATE_UNLIMITED_COMPANY
-       "certificate_of_incorporation": (file upload),
+       "certificate_of_incorporation": <file>,  // PDF, image, or document file
        "ownership_status": "OWN_25_OR_MORE",  // Options: OWN_25_OR_MORE, OWN_LESS_THAN_25, NOT_OWNER
        "relationship_to_company": "FOUNDER",  // Options: FOUNDER, CO_FOUNDER, EXECUTIVE, SENIOR_LEADERSHIP, OTHERS
        "date_of_birth": "1980-01-15",
@@ -878,22 +879,22 @@ Note: This performs a soft delete by setting is_active to false rather than actu
        "applicant_state": "Lagos",
        "applicant_local_government": "Ikeja",
        "applicant_city": "Lagos",
-       "photo_id": (file upload),
+       "photo_id": <file>,  // ID document image file
        "has_ownership_25_percent": true,
        "owners": [
          {
            "ownership_percentage": 51,
            "phone_number": "+2348087654321",
            "date_of_birth": "1985-05-20",
-           "country_of_citizenship": "Nigeria",
+           "country_of_citizenship": "Nigeria",  
            "national_id_number": "12345678901",
            "country_of_residence": "Nigeria",
            "home_address": "789 Owner Street",
            "state": "Lagos",
-           "relationship_to_company": "CO_FOUNDER",  // Options: FOUNDER, CO_FOUNDER, EXECUTIVE, SENIOR_LEADERSHIP, OTHERS
+           "relationship_to_company": "CO_FOUNDER",
            "local_government": "Ikeja",
            "city": "Lagos",
-           "photo_id": (file upload)
+           "photo_id": <file>  // Owner's ID document image file
          }
        ]
      }
@@ -902,6 +903,9 @@ Note: This performs a soft delete by setting is_active to false rather than actu
      ```
      {
        "id": 1,
+       "user": 123,
+       "user_email": "user@example.com",
+       "user_full_name": "John Doe",
        "company_legal_name": "Example Company Ltd",
        "industry": "Electronics and Gadget",
        "company_address": "123 Business Avenue",
@@ -911,6 +915,7 @@ Note: This performs a soft delete by setting is_active to false rather than actu
        "products_description": "We provide software development and IT consulting services",
        "company_registration_number": "RC123456",
        "incorporation_type": "PRIVATE_LIMITED_COMPANY",
+       "certificate_of_incorporation": "/business_verification/certificates/certificate.pdf",
        "certificate_of_incorporation_url": "https://cloudinary.url/to/certificate.pdf",
        "ownership_status": "OWN_25_OR_MORE",
        "relationship_to_company": "FOUNDER",
@@ -922,13 +927,18 @@ Note: This performs a soft delete by setting is_active to false rather than actu
        "applicant_state": "Lagos",
        "applicant_local_government": "Ikeja",
        "applicant_city": "Lagos",
+       "photo_id": "/business_verification/photo_ids/photo.jpg",
        "photo_id_url": "https://cloudinary.url/to/photo.jpg",
        "has_ownership_25_percent": true,
        "status": "PENDING",
        "submitted_at": "2023-07-15T12:00:00Z",
+       "processed_at": null,
+       "processed_by_email": null,
+       "rejection_reason": null,
        "owners": [
          {
            "id": 1,
+           "business_verification": 1,
            "ownership_percentage": 51,
            "phone_number": "+2348087654321",
            "date_of_birth": "1985-05-20",
@@ -940,16 +950,24 @@ Note: This performs a soft delete by setting is_active to false rather than actu
            "relationship_to_company": "CO_FOUNDER",
            "local_government": "Ikeja",
            "city": "Lagos",
+           "photo_id": "/business_verification/owner_ids/owner-photo.jpg",
            "photo_id_url": "https://cloudinary.url/to/owner-photo.jpg"
          }
        ]
      }
      ```
    - Notes:
-     - The application will be set to PENDING status by default
-     - User's business_verification_status will be updated to PENDING
-     - The owners array is optional for additional business owners
-     - File uploads will be stored in Cloudinary and URLs will be returned in the response
+     - File uploads (`certificate_of_incorporation`, `photo_id`, and owner's `photo_id`) must be sent as multipart/form-data
+     - Files are automatically uploaded to Cloudinary and stored securely
+     - Each file upload field in the response includes both the internal path and the full Cloudinary URL
+     - Supported file types for documents: PDF, JPG, JPEG, PNG
+     - Maximum file size: 10MB per file
+     - Files are optimized and securely stored in respective Cloudinary folders based on type
+     - All uploaded files are scanned for viruses and malware
+     - Flutter/frontend applications can use streams to track upload progress
+     - For large files, chunked upload is supported
+     - Files can be downloaded or viewed directly from the Cloudinary URLs
+     - File URLs are accessible only to authorized users
 
 2. Get Own Business Verification Status
    - Endpoint: /api/auth/business-verification/status/
@@ -2738,3 +2756,568 @@ To populate the location database with available data, use the following managem
    This loads all countries from the django-countries package.
 
 For a complete setup, run both commands in this order.
+
+TRANSACTIONS API
+--------------
+
+1. Search Verified Businesses
+---------------------------
+Endpoint: /api/transactions/search/businesses/
+Method: GET
+Authentication: Required
+Description: Search for verified businesses to create invoices with
+Query Parameters:
+- q: Search term (searches company name, full name, email, atlas ID)
+- business_type: Filter by business type (MANUFACTURER, RETAILER, etc.)
+
+Response:
+[
+    {
+        "id": 1,
+        "email": "business@example.com",
+        "full_name": "Business Owner Name",
+        "company_name": "Company Name",
+        "atlas_id": "ATL123456",
+        "business_type": "MANUFACTURER",
+        "country": "NG",
+        "phone_number": "+1234567890"
+    }
+]
+
+2. Create Invoice
+---------------
+Endpoint: /api/transactions/invoices/
+Method: POST
+Authentication: Required
+Description: Create a new invoice
+Content-Type: multipart/form-data
+
+Form Data:
+- recipient: 2  (ID of the recipient user from business search)
+- reference_number: INV-2024-001
+- transaction_date: 2024-03-20
+- payment_mode: BANK_TRANSFER  (CASH or BANK_TRANSFER)
+- additional_charges: 50.00
+- driver_name: John Doe
+- driver_contact: +1234567890
+- vehicle_number: ABC123
+- notes: Delivery to main warehouse
+- items: [
+    {
+        "product_name": "LED Monitor",
+        "quantity": "2",
+        "rate": "299.99"
+    },
+    {
+        "product_name": "Wireless Keyboard",
+        "quantity": "5",
+        "rate": "49.99"
+    }
+]
+- supporting_document: [FILE]  (Upload the invoice supporting document)
+
+Response:
+{
+    "id": 1,
+    "company": 1,
+    "company_details": {
+        "id": 1,
+        "email": "company@example.com",
+        "full_name": "Company Full Name",
+        "company_name": "Company Name"
+    },
+    "atlas_wd_id": "ATL123456",
+    "reference_number": "INV-2024-001",
+    "created_by": 1,
+    "created_by_details": {
+        "id": 1,
+        "email": "creator@example.com",
+        "full_name": "Creator Name"
+    },
+    "recipient": 2,
+    "recipient_details": {
+        "id": 2,
+        "email": "recipient@example.com",
+        "full_name": "Recipient Name"
+    },
+    "status": "PENDING",
+    "created_at": "2024-03-20T10:00:00Z",
+    "updated_at": "2024-03-20T10:00:00Z",
+    "transaction_date": "2024-03-20",
+    "payment_mode": "BANK_TRANSFER",
+    "total_amount": "1699.93",
+    "additional_charges": "50.00",
+    "final_total": "1749.93",
+    "driver_name": "John Doe",
+    "driver_contact": "+1234567890",
+    "vehicle_number": "ABC123",
+    "supporting_document": null,
+    "notes": "Delivery to main warehouse",
+    "rejection_reason": null,
+    "items": [
+        {
+            "id": 1,
+            "product_name": "LED Monitor",
+            "quantity": "2",
+            "rate": "299.99",
+            "total": "599.98"
+        },
+        {
+            "id": 2,
+            "product_name": "Wireless Keyboard",
+            "quantity": "5",
+            "rate": "49.99",
+            "total": "249.95"
+        }
+    ]
+}
+
+3. List Invoices
+--------------
+Endpoint: /api/transactions/invoices/
+Method: GET
+Authentication: Required
+Description: List all invoices (created or received by the user)
+Query Parameters:
+- search: Search by reference number or company name
+Response: Array of invoice objects (same format as create response)
+
+4. Get Invoice Details
+-------------------
+Endpoint: /api/transactions/invoices/{id}/
+Method: GET
+Authentication: Required
+Description: Get details of a specific invoice
+Response: Invoice object (same format as create response)
+
+5. Update Invoice
+--------------
+Endpoint: /api/transactions/invoices/{id}/
+Method: PUT
+Authentication: Required (only creator can update)
+Description: Update an existing invoice
+Payload: Same as create invoice
+
+6. Generate Statement
+-----------------
+Endpoint: /api/transactions/statements/generate/
+Method: POST
+Authentication: Required
+Description: Generate a statement based on the logged-in user's transaction data for a specific date range
+Payload:
+```json
+{
+    "start_date": "2023-01-01",  // Required, format: YYYY-MM-DD
+    "end_date": "2023-01-31",    // Required, format: YYYY-MM-DD
+    "company": 1,                  // Optional, defaults to current user's company
+    "recipient": 2                 // Optional, recipient of the statement
+}
+```
+Response:
+```json
+{
+    "id": 1,
+    "company": 1,
+    "company_details": {
+        "id": 1,
+        "email": "company@example.com",
+        "atlas_id": "ATL12345XY",
+        "company_name": "Atlas Electronics"
+    },
+    "atlas_wd_id": "ATWDST20230201ABC123",
+    "reference_number": "ST-A1B2C3D4-20230201",
+    "start_date": "2023-01-01",
+    "end_date": "2023-01-31",
+    "created_by": 1,
+    "created_by_details": {
+        "id": 1,
+        "email": "user@example.com",
+        "atlas_id": "ATL67890AB",
+        "company_name": "Atlas Electronics"
+    },
+    "recipient": 2,
+    "recipient_details": {
+        "id": 2,
+        "email": "recipient@example.com",
+        "atlas_id": "ATL54321CD",
+        "company_name": "XYZ Corporation"
+    },
+    "created_at": "2023-02-01T10:00:00Z",
+    "updated_at": "2023-02-01T10:00:00Z",
+    "total_amount": "5000.00",
+    "transaction_count": 10,
+    "statement_file": null
+}
+```
+
+7. View Statement History
+---------------------
+Endpoint: /api/transactions/statements/view_history/
+Method: GET
+Authentication: Required
+Description: View history of generated statements
+Response: Array of statement objects (same format as generate response)
+
+8. Get Statement Details
+--------------------
+Endpoint: /api/transactions/statements/{id}/
+Method: GET
+Authentication: Required
+Description: Get details of a specific statement
+Response: Statement object (same format as generate response)
+
+9. List All Statements
+------------------
+Endpoint: /api/transactions/statements/
+Method: GET
+Authentication: Required
+Description: List all statements (created by or for the current user)
+Query Parameters:
+- search: Search by reference number or company name
+Response: Array of statement objects (same format as generate response)
+
+6. Delete Invoice
+--------------
+Endpoint: /api/transactions/invoices/{id}/
+Method: DELETE
+Authentication: Required (only creator can delete)
+Description: Delete an invoice
+
+7. Accept Invoice
+--------------
+Endpoint: /api/transactions/invoices/{id}/accept/
+Method: POST
+Authentication: Required (only recipient can accept)
+Description: Accept an invoice
+Response: Updated invoice object
+
+8. Reject Invoice
+--------------
+Endpoint: /api/transactions/invoices/{id}/reject/
+Method: POST
+Authentication: Required (only recipient can reject)
+Payload:
+{
+    "rejection_reason": "Incorrect pricing on items"
+}
+Response: Updated invoice object
+
+9. List Received Invoices
+----------------------
+Endpoint: /api/transactions/invoices/received/
+Method: GET
+Authentication: Required
+Description: List all invoices received by the user
+Response: Array of invoice objects
+
+10. List Sent Invoices
+--------------------
+Endpoint: /api/transactions/invoices/sent/
+Method: GET
+Authentication: Required
+Description: List all invoices created by the user
+Response: Array of invoice objects
+
+INVOICE DOCUMENT ENDPOINTS
+-------------------------
+
+1. Upload Invoice Document
+-----------------------
+Endpoint: /api/transactions/invoice-documents/upload/
+Method: POST
+Authentication: Required
+Content-Type: multipart/form-data
+Description: Upload a new invoice document file
+Payload:
+- invoice_file: The invoice document file (PDF/Image)
+- notes: Optional notes about the invoice
+Response: Uploaded invoice document object
+
+2. List Invoice Documents
+----------------------
+Endpoint: /api/transactions/invoice-documents/
+Method: GET
+Authentication: Required
+Description: List all invoice documents
+Query Parameters:
+- status: Filter by status (DRAFT, PENDING, APPROVED, REJECTED)
+Response: Array of invoice document objects
+
+3. Get Invoice Document Details
+----------------------------
+Endpoint: /api/transactions/invoice-documents/{id}/
+Method: GET
+Authentication: Required
+Description: Get details of a specific invoice document
+Response: Invoice document object
+
+4. Update Invoice Document Status
+------------------------------
+Endpoint: /api/transactions/invoice-documents/{id}/update-status/
+Method: PUT
+Authentication: Required
+Description: Update the status of an invoice document
+Payload:
+{
+    "status": "APPROVED"
+}
+Response: Updated invoice document object
+
+5. Delete Invoice Document
+-----------------------
+Endpoint: /api/transactions/invoice-documents/{id}/
+Method: DELETE
+Authentication: Required (only creator can delete)
+Description: Delete an invoice document
+
+6. List Received Invoice Documents
+-------------------------------
+Endpoint: /api/transactions/invoice-documents/received/
+Method: GET
+Authentication: Required
+Description: List all invoice documents received by the user
+Response: Array of invoice document objects
+
+7. Batch Upload Invoice Documents
+------------------------------
+Endpoint: /api/transactions/invoice-documents/batch-upload/
+Method: POST
+Authentication: Required
+Content-Type: multipart/form-data
+Description: Upload multiple invoice documents at once
+Payload:
+- invoice_files[]: Multiple invoice document files
+- notes: Optional notes about the batch
+Response: Array of uploaded invoice document objects
+
+Notes:
+- All amounts are in decimal format with 2 decimal places
+- Dates should be in YYYY-MM-DD format
+- Times are in ISO 8601 format with timezone (UTC)
+- File uploads should use multipart/form-data
+- Total amounts and final totals are calculated automatically
+- Invoice items totals are calculated automatically (quantity * rate)
+- Only the creator can update or delete an invoice
+- Only the recipient can accept or reject an invoice
+- Invoices can only be accepted/rejected when in PENDING status
+
+
+# MESSAGING SYSTEM API
+
+Base URL: http://localhost:8000/api/
+
+MESSAGE ENDPOINTS
+----------------
+
+1. List All Messages
+------------------
+Endpoint: /messages/
+Method: GET
+Authentication: Required
+Description: List all messages (sent or received by the user)
+Query Parameters:
+- status: Filter by status (unread, read, spam, deleted)
+- is_spam: Filter by spam status (true, false)
+Response: Array of message objects
+
+2. Get Message Details
+-------------------
+Endpoint: /messages/{id}/
+Method: GET
+Authentication: Required
+Description: Get details of a specific message
+Response: Message object
+
+3. Send New Message
+----------------
+Endpoint: /messages/
+Method: POST
+Authentication: Required
+Content-Type: multipart/form-data
+Payload:
+{
+    "recipient": 2,  // User ID of recipient (optional if other recipient identifiers provided)
+    "recipient_email": "user@example.com",  // Email of recipient (optional)
+    "recipient_atlas_id": "ATL12345XY",  // Atlas ID of recipient (optional)
+    "recipient_name": "John Doe",  // Name of recipient (optional)
+    "subject": "Message Subject",
+    "body": "Message body content...",
+    "attachment": <file>,  // Optional attachment
+    "related_product": 5  // Optional related product ID for product inquiries
+}
+Response: Created message object
+
+4. Reply to Message
+----------------
+Endpoint: /messages/{id}/reply/
+Method: POST
+Authentication: Required
+Content-Type: multipart/form-data
+Payload:
+{
+    "body": "Reply message content...",
+    "attachment": <file>  // Optional attachment
+}
+Response: Created reply message object
+
+5. Get Inbox Messages
+------------------
+Endpoint: /messages/inbox/
+Method: GET
+Authentication: Required
+Description: Get all received messages that are not deleted or marked as spam
+Response: Array of message objects
+
+6. Get Sent Messages
+-----------------
+Endpoint: /messages/sent/
+Method: GET
+Authentication: Required
+Description: Get all messages sent by the user
+Response: Array of message objects
+
+7. Get Spam Messages
+-----------------
+Endpoint: /messages/spam/
+Method: GET
+Authentication: Required
+Description: Get all messages marked as spam
+Response: Array of message objects
+
+8. Mark Message as Read
+--------------------
+Endpoint: /messages/{id}/mark_as_read/
+Method: POST
+Authentication: Required
+Description: Mark a message as read
+Response: Status message
+
+9. Mark Message as Unread
+----------------------
+Endpoint: /messages/{id}/mark_as_unread/
+Method: POST
+Authentication: Required
+Description: Mark a message as unread
+Response: Status message
+
+10. Mark Message as Spam
+---------------------
+Endpoint: /messages/{id}/mark_as_spam/
+Method: POST
+Authentication: Required
+Description: Mark a message as spam
+Response: Status message
+
+11. Delete Message
+---------------
+Endpoint: /messages/{id}/
+Method: DELETE
+Authentication: Required
+Description: Soft delete a message (marks as deleted but doesn't remove from database)
+Response: 204 No Content
+
+12. Get Message Stats
+-----------------
+Endpoint: /messages/stats/
+Method: GET
+Authentication: Required
+Description: Get message statistics for the current user
+Response: 
+{
+    "total_messages": 45,
+    "unread_count": 5,
+    "spam_count": 2
+}
+
+13. Get Product Messages
+--------------------
+Endpoint: /messages/product_messages/
+Method: GET
+Authentication: Required
+Description: Get all product-related messages (contact seller messages) for easier management
+Query Parameters:
+- product_id: Filter by specific product ID (optional)
+- role: Filter by role as 'sender' or 'recipient' (optional)
+Response: Array of product message objects with product details
+
+# FILE UPLOAD PROGRESS TRACKING
+---------------------------
+Flutter applications can track file upload progress using a streaming approach:
+
+```dart
+Future<void> uploadBusinessVerification({
+  required File certificateFile,
+  required File photoIdFile,
+  required Function(double) onProgress,
+}) async {
+  final url = '${baseUrl}/api/auth/business-verification/apply/';
+  final request = http.MultipartRequest('POST', Uri.parse(url));
+  
+  // Add certificate file with progress tracking
+  final certificateStream = http.ByteStream(certificateFile.openRead());
+  final certificateLength = await certificateFile.length();
+  final certificateUpload = http.MultipartFile(
+    'certificate_of_incorporation',
+    certificateStream,
+    certificateLength,
+    filename: basename(certificateFile.path),
+  );
+  
+  // Add photo ID file with progress tracking
+  final photoStream = http.ByteStream(photoIdFile.openRead());
+  final photoLength = await photoIdFile.length();
+  final photoUpload = http.MultipartFile(
+    'photo_id',
+    photoStream,
+    photoLength,
+    filename: basename(photoIdFile.path),
+  );
+  
+  request.files.add(certificateUpload);
+  request.files.add(photoUpload);
+  
+  // Track upload progress
+  final response = await request.send();
+  final totalBytes = certificateLength + photoLength;
+  int receivedBytes = 0;
+  
+  await for (final data in response.stream) {
+    receivedBytes += data.length;
+    final progress = receivedBytes / totalBytes;
+    onProgress(progress);
+  }
+}
+```
+
+## Error Handling
+-------------
+The API returns specific error codes and messages for file-related issues:
+
+- 400 Bad Request: Invalid file format or corrupted file
+  ```json
+  {
+    "certificate_of_incorporation": ["File type not supported. Please upload a PDF or image file."],
+    "photo_id": ["File is corrupted or invalid."]
+  }
+  ```
+
+- 413 Request Entity Too Large: File size exceeds limit
+  ```json
+  {
+    "error": "File size exceeds maximum limit of 10MB"
+  }
+  ```
+
+- 422 Unprocessable Entity: File upload failed
+  ```json
+  {
+    "error": "Failed to upload file to storage. Please try again."
+  }
+  ```
+
+- 503 Service Unavailable: Storage service unavailable
+  ```json
+  {
+    "error": "Storage service is temporarily unavailable. Please try again later."
+  }
+  ```

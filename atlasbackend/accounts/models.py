@@ -4,6 +4,7 @@ from django_countries.fields import CountryField
 from django.core.validators import RegexValidator
 from phonenumber_field.modelfields import PhoneNumberField
 from cloudinary_storage.storage import RawMediaCloudinaryStorage
+from cloudinary.models import CloudinaryField
 
 class PreRegistration(models.Model):
     email = models.EmailField(unique=True)
@@ -53,6 +54,7 @@ class User(AbstractUser):
     country = CountryField()
     phone_number = PhoneNumberField()
     business_type = models.CharField(max_length=20, choices=BUSINESS_TYPES)
+    state = models.CharField(max_length=100, null=True, blank=True, help_text='State/Region of the user')
     is_email_verified = models.BooleanField(default=True)  # Since we verify before creating user
     atlas_id = models.CharField(max_length=15, unique=True, null=True, blank=True)  # Format: ATL followed by numbers and letters
     is_admin = models.BooleanField(default=False, help_text='Designates whether the user has admin privileges')
@@ -66,6 +68,18 @@ class User(AbstractUser):
     agent_approved_at = models.DateTimeField(null=True, blank=True)
     agent_approved_by = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_agents')
     agent_referred_by = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='referred_agents')
+    
+    # New agent referral fields
+    referral_code = models.CharField(max_length=20, unique=True, null=True, blank=True, help_text='Unique referral code for the agent')
+    referral_link_active = models.BooleanField(default=False, help_text='Whether the referral link is active (paid for)')
+    referral_link_expires_at = models.DateTimeField(null=True, blank=True, help_text='When the referral link expires')
+    referral_link_payment_status = models.CharField(max_length=20, choices=[
+        ('UNPAID', 'Unpaid'),
+        ('PROCESSING', 'Processing'),
+        ('PAID', 'Paid'),
+        ('EXPIRED', 'Expired')
+    ], default='UNPAID')
+    total_referral_earnings = models.DecimalField(max_digits=10, decimal_places=2, default=0, help_text='Total earnings from referrals')
     
     # Business verification fields
     business_verification_status = models.CharField(
@@ -133,6 +147,24 @@ class AgentApplication(models.Model):
     
     # For storing rejection reason if applicable
     rejection_reason = models.TextField(blank=True, null=True)
+    
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        # Check if user already has a pending or approved application
+        existing_application = AgentApplication.objects.filter(
+            user=self.user,
+            status__in=['PENDING', 'APPROVED']
+        ).exclude(pk=self.pk).first()
+        
+        if existing_application:
+            if existing_application.status == 'PENDING':
+                raise ValidationError('You already have a pending agent application.')
+            else:
+                raise ValidationError('You are already an approved agent.')
+    
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
     
     def __str__(self):
         return f"Agent Application: {self.user.email} - {self.status}"
@@ -202,11 +234,10 @@ class BusinessVerification(models.Model):
     
     # Organization Details
     products_description = models.TextField()
-    
-    # Incorporation Details
+      # Incorporation Details
     company_registration_number = models.CharField(max_length=50)
     incorporation_type = models.CharField(max_length=50, choices=INCORPORATION_TYPES)
-    certificate_of_incorporation = models.FileField(upload_to='business_verification/certificates/', storage=RawMediaCloudinaryStorage())
+    certificate_of_incorporation = CloudinaryField('certificate', folder='business_verification/certificates/', resource_type='raw')
     
     # Applicant Details
     are_you_an_owner_of_this_business = models.CharField(max_length=20, choices=APPLICANT_OWNERSHIP_CHOICES)
@@ -219,7 +250,7 @@ class BusinessVerification(models.Model):
     applicant_state = models.CharField(max_length=100)
     applicant_local_government = models.CharField(max_length=100)
     applicant_city = models.CharField(max_length=100)
-    photo_id = models.FileField(upload_to='business_verification/photo_ids/', storage=RawMediaCloudinaryStorage())
+    photo_id = CloudinaryField('photo_id', folder='business_verification/photo_ids/', resource_type='image')
     
     # Meta information
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='PENDING')
@@ -248,6 +279,7 @@ class BusinessOwner(models.Model):
     Model for storing additional business owners (for business verification)
     """
     business_verification = models.ForeignKey(BusinessVerification, on_delete=models.CASCADE, related_name='owners')
+    name = models.CharField(max_length=255, null=True, blank=True)  # Making it optional
     ownership_percentage = models.IntegerField()
     phone_number = PhoneNumberField()
     date_of_birth = models.DateField()
@@ -259,7 +291,50 @@ class BusinessOwner(models.Model):
     relationship_to_company = models.CharField(max_length=20, choices=BusinessVerification.OWNER_RELATIONSHIP_CHOICES)
     local_government = models.CharField(max_length=100)
     city = models.CharField(max_length=100)
-    photo_id = models.FileField(upload_to='business_verification/owner_ids/', storage=RawMediaCloudinaryStorage())
+    photo_id = CloudinaryField('photo_id', folder='business_verification/owner_photo_ids/', resource_type='image')
     
     def __str__(self):
         return f"Business Owner for {self.business_verification.company_legal_name}"
+
+class ReferralEarning(models.Model):
+    """
+    Model for tracking referral earnings for agents
+    """
+    EARNING_TYPES = [
+        ('SIGNUP', 'Signup Bonus'),
+        ('COMMISSION', 'Sales Commission'),
+        ('BONUS', 'Performance Bonus'),
+    ]
+
+    PAYMENT_STATUS = [
+        ('PENDING', 'Pending'),
+        ('PROCESSING', 'Processing'),
+        ('PAID', 'Paid'),
+        ('FAILED', 'Failed'),
+    ]
+
+    agent = models.ForeignKey(User, on_delete=models.CASCADE, related_name='referral_earnings')
+    referred_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='referrer_earnings')
+    earning_type = models.CharField(max_length=20, choices=EARNING_TYPES)
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    description = models.TextField(help_text='Description of the earning')
+    created_at = models.DateTimeField(auto_now_add=True)
+    payment_status = models.CharField(max_length=20, choices=PAYMENT_STATUS, default='PENDING')
+    paid_at = models.DateTimeField(null=True, blank=True)
+    transaction_reference = models.CharField(max_length=100, null=True, blank=True)
+
+    def save(self, *args, **kwargs):
+        # Update total earnings for the agent
+        super().save(*args, **kwargs)
+        if self.payment_status == 'PAID' and self.agent:
+            self.agent.total_referral_earnings = ReferralEarning.objects.filter(
+                agent=self.agent,
+                payment_status='PAID'
+            ).aggregate(total=models.Sum('amount'))['total'] or 0
+            self.agent.save()
+
+    def __str__(self):
+        return f"Referral Earning: {self.agent.email} - {self.amount} ({self.earning_type})"
+
+    class Meta:
+        ordering = ['-created_at']

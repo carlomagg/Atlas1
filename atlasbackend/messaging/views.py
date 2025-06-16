@@ -6,9 +6,10 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from django.contrib.auth import get_user_model
 from django.db.models import Q, Count, Case, When, IntegerField
 from django.utils import timezone
-from .models import Message
-from .serializers import MessageSerializer, MessageListSerializer
+from .models import Message, ChatRoom, ChatMessage, ChatRoomMembership
+from .serializers import MessageSerializer, MessageListSerializer, ChatRoomSerializer, ChatMessageSerializer, ChatRoomMembershipSerializer
 from .pagination import MessagePagination
+from rest_framework.exceptions import PermissionDenied
 
 User = get_user_model()
 
@@ -181,4 +182,94 @@ class MessageViewSet(viewsets.ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         message = self.get_object()
         message.soft_delete()
-        return Response(status=status.HTTP_204_NO_CONTENT) 
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+class ChatRoomViewSet(viewsets.ModelViewSet):
+    serializer_class = ChatRoomSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        if self.request.user.is_admin:
+            return ChatRoom.objects.all()
+        elif self.request.user.is_agent and self.request.user.is_agent_active:
+            # Agents can only see their state's chat room
+            return ChatRoom.objects.filter(state=self.request.user.state)
+        raise PermissionDenied("Only active agents can access chat rooms")
+
+    def perform_create(self, serializer):
+        if not self.request.user.is_admin:
+            raise PermissionDenied("Only admins can create chat rooms")
+        serializer.save()
+
+    @action(detail=True, methods=['post'])
+    def broadcast_message(self, request, pk=None):
+        if not request.user.is_admin:
+            raise PermissionDenied("Only admins can broadcast messages")
+        
+        room = self.get_object()
+        message = ChatMessage.objects.create(
+            room=room,
+            sender=request.user,
+            content=request.data.get('content'),
+            is_admin_broadcast=True
+        )
+        return Response(ChatMessageSerializer(message).data)
+
+class ChatMessageViewSet(viewsets.ModelViewSet):
+    serializer_class = ChatMessageSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        if self.request.user.is_admin:
+            return ChatMessage.objects.all()
+        elif self.request.user.is_agent and self.request.user.is_agent_active:
+            # Agents can only see messages from their state's chat room
+            return ChatMessage.objects.filter(room__state=self.request.user.state)
+        raise PermissionDenied("Only active agents can access chat messages")
+
+    def perform_create(self, serializer):
+        if not self.request.user.is_agent and not self.request.user.is_admin:
+            raise PermissionDenied("Only agents and admins can send messages")
+        
+        room = serializer.validated_data['room']
+        if not self.request.user.is_admin and room.state != self.request.user.state:
+            raise PermissionDenied("You can only send messages to your state's chat room")
+        
+        serializer.save(sender=self.request.user)
+
+    @action(detail=True, methods=['post'])
+    def pin_message(self, request, pk=None):
+        if not request.user.is_admin:
+            raise PermissionDenied("Only admins can pin messages")
+        
+        message = self.get_object()
+        message.is_pinned = True
+        message.save()
+        return Response(ChatMessageSerializer(message).data)
+
+class ChatRoomMembershipViewSet(viewsets.ModelViewSet):
+    serializer_class = ChatRoomMembershipSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        if self.request.user.is_admin:
+            return ChatRoomMembership.objects.all()
+        elif self.request.user.is_agent and self.request.user.is_agent_active:
+            # Agents can only see memberships from their state's chat room
+            return ChatRoomMembership.objects.filter(room__state=self.request.user.state)
+        raise PermissionDenied("Only active agents can access chat room memberships")
+
+    def perform_create(self, serializer):
+        if not self.request.user.is_admin:
+            raise PermissionDenied("Only admins can manage memberships")
+        serializer.save()
+
+    @action(detail=True, methods=['post'])
+    def mute_room(self, request, pk=None):
+        membership = self.get_object()
+        if membership.user != request.user and not request.user.is_admin:
+            raise PermissionDenied("You can only mute your own membership")
+        
+        membership.is_muted = True
+        membership.save()
+        return Response(ChatRoomMembershipSerializer(membership).data) 

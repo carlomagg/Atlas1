@@ -36,6 +36,19 @@ from .views import (
     BusinessVerificationResponseView,
     UserBusinessVerificationDetailView,
     PendingBusinessVerificationUsersView,
+    AgentReferralStatsView,
+    ReferralEarningsListView,
+    ReferralLinkPaymentView,
+    ReferredUsersListView,
+    AgentUserRegistrationView,
+    UserLoginView,
+    AdminReferralEarningsView,
+    AdminReferralEarningUpdateView,
+    AdminAgentReferralStatsView,
+    AdminReferralLinkManagementView,
+    AdminReferralSystemStatsView,
+    AdminAgentUserRegistrationView,
+    AdminBulkAgentUserRegistrationView,
 )
 
 urlpatterns = [
@@ -94,4 +107,25 @@ urlpatterns = [
     
     # List users with pending business verifications
     path('admin/pending-business-verification-users/', PendingBusinessVerificationUsersView.as_view(), name='pending-business-verification-users'),
+    
+    # Agent referral and earnings endpoints
+    path('agents/referral-stats/', AgentReferralStatsView.as_view(), name='agent-referral-stats'),
+    path('agents/referral-earnings/', ReferralEarningsListView.as_view(), name='agent-referral-earnings'),
+    path('agents/referral-payment/', ReferralLinkPaymentView.as_view(), name='agent-referral-payment'),
+    path('agents/referred-users/', ReferredUsersListView.as_view(), name='agent-referred-users'),
+    
+    # New endpoints for user registration and login
+    path('agents/register-user/', AgentUserRegistrationView.as_view(), name='agent-register-user'),
+    path('login/', UserLoginView.as_view(), name='user-login'),
+    
+    # Admin referral management endpoints
+    path('admin/referral-earnings/', AdminReferralEarningsView.as_view(), name='admin-referral-earnings'),
+    path('admin/referral-earnings/<int:pk>/', AdminReferralEarningUpdateView.as_view(), name='admin-referral-earning-update'),
+    path('admin/agent-referrals/', AdminAgentReferralStatsView.as_view(), name='admin-agent-referrals'),
+    path('admin/referral-link/<int:agent_id>/', AdminReferralLinkManagementView.as_view(), name='admin-referral-link-manage'),
+    path('admin/referral-stats/', AdminReferralSystemStatsView.as_view(), name='admin-referral-stats'),
+    
+    # Admin agent-user registration endpoints
+    path('admin/agent-user-registration/', AdminAgentUserRegistrationView.as_view(), name='admin-agent-user-registration'),
+    path('admin/agent-user-registration/bulk/', AdminBulkAgentUserRegistrationView.as_view(), name='admin-agent-user-registration-bulk'),
 ] 

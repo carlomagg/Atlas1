@@ -78,4 +78,57 @@ class Message(models.Model):
         
     def set_reply_status(self):
         self.has_reply = True
-        self.save() 
+        self.save()
+
+class ChatRoom(models.Model):
+    """
+    Represents a chat room for agents from the same state
+    """
+    name = models.CharField(max_length=255)  # e.g. "Lagos Agents Chat Room"
+    state = models.CharField(max_length=100, unique=True)  # e.g. "Lagos"
+    description = models.TextField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    is_active = models.BooleanField(default=True)
+
+    def __str__(self):
+        return f"{self.state} Agents Chat Room"
+
+    class Meta:
+        ordering = ['state']
+
+class ChatMessage(models.Model):
+    """
+    Represents a message in a chat room
+    """
+    room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='messages')
+    sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='chat_messages')
+    content = models.TextField()
+    attachment = models.FileField(upload_to='chat_attachments/', blank=True, null=True)
+    attachment_name = models.CharField(max_length=255, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    is_admin_broadcast = models.BooleanField(default=False)
+    is_pinned = models.BooleanField(default=False)
+    
+    def __str__(self):
+        return f"Message from {self.sender} in {self.room}"
+
+    class Meta:
+        ordering = ['created_at']
+
+class ChatRoomMembership(models.Model):
+    """
+    Tracks which agents are members of which chat rooms
+    """
+    room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='memberships')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='chat_room_memberships')
+    joined_at = models.DateTimeField(auto_now_add=True)
+    last_read_at = models.DateTimeField(default=timezone.now)
+    is_muted = models.BooleanField(default=False)
+
+    class Meta:
+        unique_together = ('room', 'user')
+        ordering = ['joined_at']
+
+    def __str__(self):
+        return f"{self.user} in {self.room}" 

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            line-height: 1.6;
+            color: #333;
+        }
+        .container {
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .header {
+            text-align: center;
+            padding: 20px 0;
+            background-color: #f8f9fa;
+        }
+        .content {
+            padding: 20px 0;
+        }
+        .features {
+            margin: 20px 0;
+            padding: 15px;
+            background-color: #f8f9fa;
+            border-radius: 5px;
+        }
+        .feature-item {
+            margin: 10px 0;
+        }
+        .footer {
+            text-align: center;
+            padding: 20px 0;
+            font-size: 12px;
+            color: #666;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>Welcome to {{ package.name }} Package!</h1>
+        </div>
+        
+        <div class="content">
+            <p>Dear {{ user.get_full_name|default:user.email }},</p>
+            
+            <p>Thank you for subscribing to our {{ package.name }} Package! Your subscription is now active.</p>
+            
+            <h3>Subscription Details:</h3>
+            <ul>
+                <li>Package: {{ package.name }}</li>
+                <li>Start Date: {{ start_date }}</li>
+                <li>End Date: {{ end_date }}</li>
+            </ul>
+            
+            <div class="features">
+                <h3>Your Package Features:</h3>
+                {% for feature_key, feature_info in features.items %}
+                <div class="feature-item">
+                    <strong>{{ feature_info.name }}:</strong> {{ feature_info.value }}
+                </div>
+                {% endfor %}
+            </div>
+            
+            <p>We hope you enjoy all the benefits of your subscription. If you have any questions or need assistance, please don't hesitate to contact our support team.</p>
+        </div>
+        
+        <div class="footer">
+            <p>This is an automated message, please do not reply directly to this email.</p>
+        </div>
+    </div>
+</body>
+</html> 

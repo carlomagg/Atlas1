@@ -1,8 +1,10 @@
+import phonenumbers
 from django.shortcuts import render
 from rest_framework import status, generics, filters
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
+from rest_framework.parsers import JSONParser, FormParser, MultiPartParser
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
@@ -34,9 +36,13 @@ from .serializers import (
     BusinessVerificationListSerializer,
     BusinessVerificationResponseSerializer,
     PublicUserSerializer,
-    ForgotPasswordOTPVerificationSerializer
+    ForgotPasswordOTPVerificationSerializer,
+    ReferralEarningSerializer,
+    AgentReferralStatsSerializer,
+    ReferralLinkPaymentSerializer,
+    AgentUserRegistrationSerializer
 )
-from .models import PreRegistration, AgentApplication, BusinessVerification
+from .models import PreRegistration, AgentApplication, BusinessVerification, ReferralEarning
 from django.db import models
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
 from rest_framework_simplejwt.exceptions import TokenError
@@ -198,6 +204,7 @@ class CompleteRegistrationView(APIView):
 
 class ResendOTPView(APIView):
     permission_classes = [AllowAny]
+    parser_classes = [JSONParser, FormParser, MultiPartParser]
     
     def post(self, request):
         serializer = ResendOTPSerializer(data=request.data)
@@ -758,7 +765,15 @@ class AgentApplicationSubmitView(generics.CreateAPIView):
 
 class AdminAgentApplicationSubmitView(generics.CreateAPIView):
     """
-    API endpoint for admins to submit an agent application on behalf of a user.
+    API endpoint for admins and agents to submit an agent application on behalf of a user.
+    Admins can:
+    - Create new users and make them agents
+    - Convert existing users to agents
+    - Applications are auto-approved
+    
+    Agents can:
+    - Create new users (not agents) and earn referral bonus
+    - Applications need admin approval
     """
     serializer_class = AdminAgentApplicationSerializer
     permission_classes = [IsAuthenticated]
@@ -782,56 +797,21 @@ class AdminAgentApplicationSubmitView(generics.CreateAPIView):
     def perform_create(self, serializer):
         application = serializer.save()
         
-        # If submitted by admin, automatically approve the application
+        # Send notifications
         if self.request.user.is_admin:
-            from django.utils import timezone
-            
-            # Update application status
-            application.status = 'APPROVED'
-            application.processed_at = timezone.now()
-            application.processed_by = self.request.user
-            application.save()
-            
-            # Update user agent status
-            user = application.user
-            user.is_agent = True
-            user.is_agent_active = True
-            user.agent_approved_at = timezone.now()
-            user.agent_approved_by = self.request.user
-            if application.created_by and application.created_by.is_agent and application.created_by != user:
-                user.agent_referred_by = application.created_by
-            user.save()
-            
-            # Send notification to the user
-            self.send_user_notification(application)
+            # If created by admin, notify the user
+            self.send_approval_notification(application)
+        else:
+            # If created by agent, notify admins about new application
+            self.send_admin_notification(application)
     
-    def send_user_notification(self, application):
-        from django.conf import settings
-        from django.core.mail import send_mail
-        
-        # Prepare email content
-        subject = "Your Agent Application has been Approved"
-        message = f"""
-        Congratulations {application.first_name} {application.last_name}!
-        
-        Your application to become an Atlas agent has been approved.
-        You can now log in to your account and start using agent features.
-        
-        Thank you for joining our agent network.
-        
-        Regards,
-        The Atlas Team
-        """
-        
-        # Send email to the user
-        try:
-            from_email = settings.DEFAULT_FROM_EMAIL
-            send_mail(subject, message, from_email, [application.email], fail_silently=True)
-        except Exception as e:
-            # Log the error
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Failed to send user notification for agent application: {e}")
+    def send_approval_notification(self, application):
+        # Implementation of approval notification
+        pass
+    
+    def send_admin_notification(self, application):
+        # Implementation of admin notification
+        pass
 
 class AgentApplicationListView(generics.ListAPIView):
     """
@@ -1018,6 +998,52 @@ class BusinessVerificationSubmitView(generics.CreateAPIView):
     def get_serializer_context(self):
         context = super().get_serializer_context()
         return context
+    
+    def perform_create(self, serializer):
+        # Save the verification
+        verification = serializer.save()
+        
+        # Send notification email to admins about the new verification
+        self.send_admin_notification(verification)
+    
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        headers = self.get_success_headers(serializer.data)
+        
+        response_data = {
+            'status': 'success',
+            'message': 'Business verification application submitted successfully. You will be notified once it is processed.',
+            'data': serializer.data
+        }
+        return Response(response_data, status=status.HTTP_201_CREATED, headers=headers)
+        
+    def send_admin_notification(self, verification):
+        from django.conf import settings
+        from django.core.mail import mail_admins
+        
+        # Prepare email content
+        subject = f"New Business Verification: {verification.company_legal_name}"
+        message = f"""
+        A new business verification application has been submitted and requires your review:
+        
+        Company: {verification.company_legal_name}
+        Industry: {verification.industry}
+        Submitted by: {verification.user.email} ({verification.user.full_name})
+        Date: {verification.submitted_at.strftime('%Y-%m-%d %H:%M:%S')}
+        
+        Please log in to the admin portal to review and process this verification.
+        """
+        
+        # Send email to admins
+        try:
+            mail_admins(subject, message, fail_silently=True)
+        except Exception as e:
+            # Log the error, but don't block the verification submission
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to send admin notification for business verification: {e}")
 
 class BusinessVerificationListView(generics.ListAPIView):
     """
@@ -1051,6 +1077,29 @@ class BusinessVerificationResponseView(generics.UpdateAPIView):
     def get_serializer_context(self):
         context = super().get_serializer_context()
         return context
+    
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+
+        if getattr(instance, '_prefetched_objects_cache', None):
+            instance._prefetched_objects_cache = {}
+
+        # Add appropriate success message based on status
+        if instance.status == 'APPROVED':
+            message = 'Business verification application has been approved successfully.'
+        else:
+            message = 'Business verification application has been rejected.'
+            
+        response_data = {
+            'status': 'success',
+            'message': message,
+            'data': serializer.data
+        }
+        return Response(response_data)
 
 class UserBusinessVerificationDetailView(generics.RetrieveAPIView):
     """
@@ -1087,3 +1136,630 @@ class PendingBusinessVerificationUsersView(generics.ListAPIView):
         # Get users who have business verifications with status PENDING
         user_ids = BusinessVerification.objects.filter(status='PENDING').values_list('user_id', flat=True)
         return User.objects.filter(id__in=user_ids).distinct().order_by('-date_joined')
+
+class AgentReferralStatsView(generics.RetrieveAPIView):
+    """
+    API endpoint for retrieving agent's referral statistics
+    """
+    serializer_class = AgentReferralStatsSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self):
+        if not self.request.user.is_agent:
+            raise PermissionDenied("User is not an agent")
+        return self.request.user
+
+class ReferralEarningsListView(generics.ListAPIView):
+    """
+    API endpoint for listing agent's referral earnings
+    """
+    serializer_class = ReferralEarningSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [filters.OrderingFilter]
+    ordering_fields = ['created_at', 'amount', 'payment_status']
+    ordering = ['-created_at']
+
+    def get_queryset(self):
+        if not self.request.user.is_agent:
+            raise PermissionDenied("User is not an agent")
+        return ReferralEarning.objects.filter(agent=self.request.user)
+
+def generate_referral_code():
+    """Generate a unique referral code"""
+    while True:
+        code = ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
+        if not User.objects.filter(referral_code=code).exists():
+            return code
+
+class ReferralLinkPaymentView(APIView):
+    """
+    API endpoint for managing referral link payments and extensions
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        """Get current payment status and pricing information"""
+        if not request.user.is_agent:
+            return Response(
+                {"detail": "User is not an agent"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Get current status
+        user = request.user
+        now = timezone.now()
+        
+        response_data = {
+            'current_status': {
+                'is_active': user.referral_link_active,
+                'payment_status': user.referral_link_payment_status,
+                'expires_at': user.referral_link_expires_at,
+                'days_remaining': None,
+                'referral_code': user.referral_code
+            },
+            'pricing': {
+                'monthly_rate': 5000,  # Base monthly rate
+                'extension_discount': 10,  # 10% discount for extensions
+            }
+        }
+
+        # Calculate days remaining if active
+        if user.referral_link_active and user.referral_link_expires_at:
+            if user.referral_link_expires_at > now:
+                days_remaining = (user.referral_link_expires_at - now).days
+                response_data['current_status']['days_remaining'] = days_remaining
+
+        return Response(response_data)
+
+    def post(self, request):
+        """Process new payment or extension"""
+        if not request.user.is_agent:
+            return Response(
+                {"detail": "User is not an agent"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        serializer = ReferralLinkPaymentSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        user = request.user
+        duration = serializer.validated_data['payment_duration']
+        amount = serializer.validated_data['payment_amount']
+
+        # Apply discount for extensions if link is still active
+        now = timezone.now()
+        is_extension = (user.referral_link_active and 
+                       user.referral_link_expires_at and 
+                       user.referral_link_expires_at > now)
+        
+        if is_extension:
+            amount = amount * 0.9  # 10% discount for extensions
+
+        # Generate referral code if not exists
+        if not user.referral_code:
+            user.referral_code = generate_referral_code()
+
+        # Update payment status
+        user.referral_link_payment_status = 'PROCESSING'
+        user.save()
+
+        try:
+            # Simulate payment processing
+            # In reality, you would integrate with your payment provider here
+            payment_successful = True  # Replace with actual payment processing
+
+            if payment_successful:
+                user.referral_link_active = True
+                user.referral_link_payment_status = 'PAID'
+                
+                # For extensions, add to existing expiration date if still valid
+                if is_extension and user.referral_link_expires_at > now:
+                    user.referral_link_expires_at = user.referral_link_expires_at + timedelta(days=30 * duration)
+                else:
+                    user.referral_link_expires_at = now + timedelta(days=30 * duration)
+                
+                user.save()
+
+                return Response({
+                    "detail": "Payment successful",
+                    "is_extension": is_extension,
+                    "expires_at": user.referral_link_expires_at,
+                    "referral_code": user.referral_code,
+                    "amount_paid": amount
+                })
+            else:
+                user.referral_link_payment_status = 'UNPAID'
+                user.save()
+                return Response(
+                    {"detail": "Payment failed"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        except Exception as e:
+            user.referral_link_payment_status = 'UNPAID'
+            user.save()
+            return Response(
+                {"detail": "Payment processing failed"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+class ReferredUsersListView(generics.ListAPIView):
+    """
+    API endpoint for listing users referred by an agent
+    """
+    serializer_class = UserSerializer  # Use your existing UserSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['email', 'full_name']
+    ordering_fields = ['date_joined']
+    ordering = ['-date_joined']
+
+    def get_queryset(self):
+        if not self.request.user.is_agent:
+            raise PermissionDenied("User is not an agent")
+        return User.objects.filter(agent_referred_by=self.request.user)
+
+class AgentUserRegistrationView(generics.CreateAPIView):
+    """
+    API endpoint for agents to register new users.
+    This is a simplified version of user registration specifically for agents.
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get_permissions(self):
+        permission_classes = [IsAuthenticated]
+        user = self.request.user
+        if not (user.is_agent and user.is_agent_active):
+            return [PermissionDenied()]
+        return [permission() for permission in permission_classes]
+    
+    def generate_atlas_id(self):
+        """Generate a unique Atlas ID"""
+        import random
+        import string
+        
+        while True:
+            # Generate ID: ATL followed by 6 random characters (letters and numbers)
+            chars = string.ascii_uppercase + string.digits
+            random_part = ''.join(random.choices(chars, k=6))
+            atlas_id = f"ATL{random_part}"
+            
+            # Check if this ID is already in use
+            if not User.objects.filter(atlas_id=atlas_id).exists():
+                return atlas_id
+    
+    def create(self, request, *args, **kwargs):
+        # Validate required fields
+        required_fields = ['email', 'password', 'full_name', 'phone_number']
+        for field in required_fields:
+            if field not in request.data:
+                return Response(
+                    {field: f"{field} is required"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        
+        try:
+            # Generate Atlas ID
+            atlas_id = self.generate_atlas_id()
+            
+            # Create the user
+            user_data = {
+                'email': request.data['email'],
+                'username': request.data['email'],  # Use email as username
+                'password': request.data['password'],
+                'full_name': request.data['full_name'],
+                'phone_number': request.data['phone_number'],
+                'atlas_id': atlas_id,  # Add Atlas ID
+                # Optional fields with defaults
+                'title': request.data.get('title', 'MR'),
+                'company_name': request.data.get('company_name', ''),
+                'country': request.data.get('country', 'NG'),
+                'business_type': request.data.get('business_type', 'RETAILER')
+            }
+            
+            # Create user account
+            user = User.objects.create_user(**user_data)
+            
+            # Set the referring agent
+            user.agent_referred_by = request.user
+            user.save()
+            
+            # Create signup bonus for the agent
+            ReferralEarning.objects.create(
+                agent=request.user,
+                referred_user=user,
+                earning_type='SIGNUP',
+                amount=1000,  # Adjust bonus amount as needed
+                description=f"Signup bonus for registering user {user.email}"
+            )
+            
+            # Generate login credentials response
+            response_data = {
+                'message': 'User registered successfully',
+                'user': {
+                    'email': user.email,
+                    'full_name': user.full_name,
+                    'atlas_id': user.atlas_id,  # Include Atlas ID in response
+                    'login_credentials': {
+                        'email': user.email,
+                        'password': request.data['password']  # Only shown once
+                    }
+                }
+            }
+            
+            return Response(response_data, status=status.HTTP_201_CREATED)
+            
+        except Exception as e:
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+class UserLoginView(generics.GenericAPIView):
+    """
+    API endpoint for user login.
+    Users can login using either their email or Atlas ID.
+    Returns JWT tokens for authentication.
+    """
+    permission_classes = []
+    
+    def post(self, request):
+        identifier = request.data.get('identifier')  # Can be email or Atlas ID
+        password = request.data.get('password')
+        
+        if not identifier or not password:
+            return Response(
+                {'error': 'Both identifier (email or Atlas ID) and password are required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            # Try to find user by email or Atlas ID
+            user = User.objects.filter(
+                models.Q(email=identifier) | 
+                models.Q(atlas_id=identifier)
+            ).first()
+            
+            if not user:
+                return Response(
+                    {'error': 'No account found with this email or Atlas ID'},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+            
+            if not user.check_password(password):
+                return Response(
+                    {'error': 'Invalid password'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            # Generate tokens
+            refresh = RefreshToken.for_user(user)
+            
+            return Response({
+                'message': 'Login successful',
+                'tokens': {
+                    'refresh': str(refresh),
+                    'access': str(refresh.access_token),
+                },
+                'user': {
+                    'id': user.id,
+                    'email': user.email,
+                    'atlas_id': user.atlas_id,
+                    'full_name': user.full_name,
+                    'is_agent': user.is_agent,
+                    'is_admin': user.is_admin
+                }
+            })
+            
+        except Exception as e:
+            return Response(
+                {'error': str(e)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+class AdminReferralEarningsView(generics.ListAPIView):
+    """
+    Admin endpoint for viewing and managing all referral earnings.
+    """
+    serializer_class = ReferralEarningSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['agent__email', 'referred_user__email', 'earning_type']
+    ordering_fields = ['created_at', 'amount', 'payment_status']
+    ordering = ['-created_at']
+
+    def get_queryset(self):
+        queryset = ReferralEarning.objects.all()
+        
+        # Filter by agent if provided
+        agent_id = self.request.query_params.get('agent_id')
+        if agent_id:
+            queryset = queryset.filter(agent_id=agent_id)
+            
+        # Filter by status
+        status = self.request.query_params.get('payment_status')
+        if status:
+            queryset = queryset.filter(payment_status=status)
+            
+        # Filter by date range
+        start_date = self.request.query_params.get('start_date')
+        end_date = self.request.query_params.get('end_date')
+        if start_date and end_date:
+            queryset = queryset.filter(created_at__range=[start_date, end_date])
+            
+        return queryset
+
+class AdminReferralEarningUpdateView(generics.UpdateAPIView):
+    """
+    Admin endpoint for updating referral earning status (e.g., marking as paid).
+    """
+    queryset = ReferralEarning.objects.all()
+    serializer_class = ReferralEarningSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def perform_update(self, serializer):
+        if 'payment_status' in self.request.data:
+            if self.request.data['payment_status'] == 'PAID':
+                serializer.instance.paid_at = timezone.now()
+        serializer.save()
+
+class AdminAgentReferralStatsView(generics.ListAPIView):
+    """
+    Admin endpoint for viewing referral statistics of all agents.
+    """
+    serializer_class = AgentReferralStatsSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['email', 'full_name', 'atlas_id']
+    ordering_fields = ['total_referral_earnings']
+    
+    def get_queryset(self):
+        return User.objects.filter(is_agent=True)
+
+class AdminReferralLinkManagementView(generics.GenericAPIView):
+    """
+    Admin endpoint for managing agent referral links.
+    Can activate/deactivate links and modify expiration dates.
+    """
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def post(self, request, agent_id):
+        try:
+            agent = User.objects.get(id=agent_id, is_agent=True)
+        except User.DoesNotExist:
+            return Response(
+                {"error": "Agent not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        action = request.data.get('action')
+        if action == 'activate':
+            # Activate referral link
+            agent.referral_link_active = True
+            agent.referral_link_payment_status = 'PAID'
+            
+            # Set or extend expiration
+            duration = request.data.get('duration', 30)  # Default 30 days
+            if agent.referral_link_expires_at and agent.referral_link_expires_at > timezone.now():
+                # Extend existing expiration
+                agent.referral_link_expires_at += timedelta(days=duration)
+            else:
+                # Set new expiration
+                agent.referral_link_expires_at = timezone.now() + timedelta(days=duration)
+                
+        elif action == 'deactivate':
+            # Deactivate referral link
+            agent.referral_link_active = False
+            agent.referral_link_payment_status = 'EXPIRED'
+            
+        elif action == 'extend':
+            # Extend expiration date
+            duration = request.data.get('duration')
+            if not duration:
+                return Response(
+                    {"error": "Duration is required for extension"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            
+            if not agent.referral_link_expires_at:
+                agent.referral_link_expires_at = timezone.now()
+            agent.referral_link_expires_at += timedelta(days=int(duration))
+            
+        else:
+            return Response(
+                {"error": "Invalid action. Use 'activate', 'deactivate', or 'extend'"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Generate referral code if doesn't exist
+        if not agent.referral_code:
+            agent.referral_code = generate_referral_code()
+            
+        agent.save()
+        
+        return Response({
+            "message": f"Referral link {action}d successfully",
+            "agent": {
+                "id": agent.id,
+                "email": agent.email,
+                "referral_code": agent.referral_code,
+                "referral_link_active": agent.referral_link_active,
+                "referral_link_expires_at": agent.referral_link_expires_at,
+                "referral_link_payment_status": agent.referral_link_payment_status
+            }
+        })
+
+class AdminReferralSystemStatsView(generics.GenericAPIView):
+    """
+    Admin endpoint for viewing overall referral system statistics.
+    """
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def get(self, request):
+        # Get date range from query params or default to last 30 days
+        end_date = timezone.now()
+        start_date = self.request.query_params.get(
+            'start_date', 
+            (end_date - timedelta(days=30)).strftime('%Y-%m-%d')
+        )
+        end_date = self.request.query_params.get('end_date', end_date.strftime('%Y-%m-%d'))
+        
+        # Calculate statistics
+        total_agents = User.objects.filter(is_agent=True).count()
+        active_agents = User.objects.filter(
+            is_agent=True,
+            is_agent_active=True,
+            referral_link_active=True,
+            referral_link_expires_at__gt=timezone.now()
+        ).count()
+        
+        earnings_data = ReferralEarning.objects.filter(
+            created_at__range=[start_date, end_date]
+        ).aggregate(
+            total_earnings=models.Sum('amount'),
+            total_count=models.Count('id'),
+            pending_amount=models.Sum('amount', filter=models.Q(payment_status='PENDING')),
+            paid_amount=models.Sum('amount', filter=models.Q(payment_status='PAID'))
+        )
+        
+        # Get top performing agents
+        top_agents = User.objects.filter(
+            is_agent=True,
+            referral_earnings__created_at__range=[start_date, end_date]
+        ).annotate(
+            total_earnings=models.Sum('referral_earnings__amount'),
+            referral_count=models.Count('referred_agents')
+        ).order_by('-total_earnings')[:5]
+        
+        return Response({
+            "date_range": {
+                "start_date": start_date,
+                "end_date": end_date
+            },
+            "agent_stats": {
+                "total_agents": total_agents,
+                "active_agents": active_agents,
+                "inactive_agents": total_agents - active_agents
+            },
+            "earnings_stats": {
+                "total_earnings": earnings_data['total_earnings'] or 0,
+                "total_referrals": earnings_data['total_count'] or 0,
+                "pending_amount": earnings_data['pending_amount'] or 0,
+                "paid_amount": earnings_data['paid_amount'] or 0
+            },
+            "top_performing_agents": [
+                {
+                    "id": agent.id,
+                    "email": agent.email,
+                    "full_name": agent.full_name,
+                    "total_earnings": agent.total_earnings,
+                    "referral_count": agent.referral_count
+                } for agent in top_agents
+            ]
+        })
+
+class AdminAgentUserRegistrationView(generics.CreateAPIView):
+    """
+    Admin endpoint for registering users through agents.
+    Allows admins to create users and associate them with agents.
+    """
+    serializer_class = AgentUserRegistrationSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+
+    def perform_create(self, serializer):
+        agent_id = self.request.data.get('agent_id')
+        try:
+            agent = User.objects.get(id=agent_id, is_agent=True)
+        except User.DoesNotExist:
+            raise ValidationError({"agent_id": "Invalid agent ID or user is not an agent"})
+
+        user = serializer.save()
+        
+        # Create referral earning record
+        ReferralEarning.objects.create(
+            agent=agent,
+            referred_user=user,
+            earning_type='DIRECT_REGISTRATION',
+            amount=settings.DIRECT_REGISTRATION_EARNING,
+            payment_status='PENDING'
+        )
+        
+        return user
+
+    def post(self, request, *args, **kwargs):
+        response = super().post(request, *args, **kwargs)
+        if response.status_code == status.HTTP_201_CREATED:
+            response.data['message'] = "User successfully registered through admin"
+        return response
+
+class AdminBulkAgentUserRegistrationView(generics.GenericAPIView):
+    """
+    Admin endpoint for bulk registering users through agents.
+    """
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    serializer_class = AgentUserRegistrationSerializer
+
+    def post(self, request):
+        agent_id = request.data.get('agent_id')
+        users_data = request.data.get('users', [])
+
+        if not agent_id:
+            return Response(
+                {"error": "agent_id is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            agent = User.objects.get(id=agent_id, is_agent=True)
+        except User.DoesNotExist:
+            return Response(
+                {"error": "Invalid agent ID or user is not an agent"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        if not users_data or not isinstance(users_data, list):
+            return Response(
+                {"error": "users data must be a non-empty list"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        results = {
+            "successful": [],
+            "failed": []
+        }
+
+        for user_data in users_data:
+            serializer = self.get_serializer(data=user_data)
+            try:
+                if serializer.is_valid(raise_exception=True):
+                    user = serializer.save()
+                    
+                    # Create referral earning record
+                    ReferralEarning.objects.create(
+                        agent=agent,
+                        referred_user=user,
+                        earning_type='DIRECT_REGISTRATION',
+                        amount=settings.DIRECT_REGISTRATION_EARNING,
+                        payment_status='PENDING'
+                    )
+                    
+                    results["successful"].append({
+                        "email": user.email,
+                        "atlas_id": user.atlas_id,
+                        "message": "Successfully registered"
+                    })
+            except Exception as e:
+                results["failed"].append({
+                    "email": user_data.get('email'),
+                    "error": str(e)
+                })
+
+        return Response({
+            "message": f"Processed {len(users_data)} user registrations",
+            "agent": {
+                "id": agent.id,
+                "email": agent.email
+            },
+            "results": results
+        }, status=status.HTTP_200_OK)

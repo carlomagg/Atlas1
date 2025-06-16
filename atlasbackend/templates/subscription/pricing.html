@@ -1,0 +1,291 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block content %}
+<div class="pricing-section">
+    <h1>Choose Your Plan</h1>
+    <p class="subtitle">Select the perfect plan for your business needs</p>
+
+    <div class="packages-container" id="packages-container">
+        <!-- Packages will be loaded here -->
+    </div>
+</div>
+
+<template id="package-template">
+    <div class="package-card">
+        <div class="package-header">
+            <h2 class="package-name"></h2>
+            <div class="package-price">
+                <span class="currency">₦</span>
+                <span class="amount"></span>
+                <span class="period">/month</span>
+            </div>
+        </div>
+        <div class="package-description"></div>
+        <ul class="features-list">
+            <!-- Features will be added here -->
+        </ul>
+        <button class="subscribe-button">Subscribe Now</button>
+    </div>
+</template>
+
+<div class="modal" id="payment-modal">
+    <div class="modal-content">
+        <span class="close">&times;</span>
+        <h2>Complete Your Subscription</h2>
+        <div id="payment-form">
+            <!-- Payment form will be added here -->
+        </div>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block extra_css %}
+<style>
+    .pricing-section {
+        padding: 40px 20px;
+        max-width: 1200px;
+        margin: 0 auto;
+    }
+
+    .subtitle {
+        text-align: center;
+        color: #666;
+        margin-bottom: 40px;
+    }
+
+    .packages-container {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 30px;
+        padding: 20px;
+    }
+
+    .package-card {
+        background: white;
+        border-radius: 10px;
+        padding: 30px;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        transition: transform 0.3s ease;
+    }
+
+    .package-card:hover {
+        transform: translateY(-5px);
+    }
+
+    .package-header {
+        text-align: center;
+        margin-bottom: 20px;
+    }
+
+    .package-name {
+        color: #333;
+        font-size: 24px;
+        margin-bottom: 10px;
+    }
+
+    .package-price {
+        font-size: 36px;
+        color: #417690;
+        margin-bottom: 20px;
+    }
+
+    .currency {
+        font-size: 24px;
+        vertical-align: super;
+    }
+
+    .period {
+        font-size: 16px;
+        color: #666;
+    }
+
+    .package-description {
+        color: #666;
+        margin-bottom: 20px;
+        text-align: center;
+    }
+
+    .features-list {
+        list-style: none;
+        padding: 0;
+        margin: 0 0 30px 0;
+    }
+
+    .features-list li {
+        padding: 10px 0;
+        border-bottom: 1px solid #eee;
+        color: #444;
+    }
+
+    .features-list li:last-child {
+        border-bottom: none;
+    }
+
+    .subscribe-button {
+        width: 100%;
+        padding: 15px;
+        background-color: #417690;
+        color: white;
+        border: none;
+        border-radius: 5px;
+        font-size: 16px;
+        cursor: pointer;
+        transition: background-color 0.3s ease;
+    }
+
+    .subscribe-button:hover {
+        background-color: #2b5070;
+    }
+
+    /* Modal styles */
+    .modal {
+        display: none;
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background-color: rgba(0, 0, 0, 0.5);
+    }
+
+    .modal-content {
+        background-color: white;
+        margin: 15% auto;
+        padding: 20px;
+        border-radius: 5px;
+        width: 80%;
+        max-width: 500px;
+    }
+
+    .close {
+        float: right;
+        cursor: pointer;
+        font-size: 28px;
+    }
+
+    /* Responsive design */
+    @media (max-width: 768px) {
+        .packages-container {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    // Load packages
+    fetch('/api/subscription-packages/')
+        .then(response => response.json())
+        .then(packages => {
+            const container = document.getElementById('packages-container');
+            const template = document.getElementById('package-template');
+
+            packages.forEach(package => {
+                const card = template.content.cloneNode(true);
+                
+                // Fill in package details
+                card.querySelector('.package-name').textContent = package.name;
+                card.querySelector('.amount').textContent = parseFloat(package.price).toLocaleString();
+                card.querySelector('.package-description').textContent = package.description;
+
+                // Add features
+                const featuresList = card.querySelector('.features-list');
+                Object.entries(package.features).forEach(([key, feature]) => {
+                    const li = document.createElement('li');
+                    li.textContent = `${feature.name}: ${feature.value}`;
+                    featuresList.appendChild(li);
+                });
+
+                // Add subscribe button handler
+                const button = card.querySelector('.subscribe-button');
+                button.addEventListener('click', () => initiateSubscription(package));
+
+                container.appendChild(card);
+            });
+        });
+
+    // Handle subscription
+    function initiateSubscription(package) {
+        // Check if user is authenticated
+        fetch('/api/subscriptions/active/')
+            .then(response => {
+                if (response.status === 401) {
+                    // User is not logged in
+                    window.location.href = '/login/?next=/subscription/pricing/';
+                    return;
+                }
+                return response.json();
+            })
+            .then(activeSubscription => {
+                if (activeSubscription && !activeSubscription.message) {
+                    alert('You already have an active subscription');
+                    return;
+                }
+                showPaymentModal(package);
+            });
+    }
+
+    function showPaymentModal(package) {
+        const modal = document.getElementById('payment-modal');
+        const closeBtn = modal.querySelector('.close');
+        const paymentForm = document.getElementById('payment-form');
+
+        // Here you would integrate your payment gateway
+        // For example, with Paystack:
+        paymentForm.innerHTML = `
+            <p>Total Amount: ₦${parseFloat(package.price).toLocaleString()}</p>
+            <button onclick="initiatePayment(${package.id}, ${package.price})">
+                Proceed to Payment
+            </button>
+        `;
+
+        modal.style.display = 'block';
+        closeBtn.onclick = () => modal.style.display = 'none';
+        window.onclick = (event) => {
+            if (event.target == modal) modal.style.display = 'none';
+        };
+    }
+
+    // This function would integrate with your payment gateway
+    window.initiatePayment = function(packageId, amount) {
+        // Example with Paystack
+        const paystack = new PaystackPop();
+        paystack.newTransaction({
+            key: 'your-public-key',
+            email: userEmail, // You need to provide user's email
+            amount: amount * 100, // Amount in kobo
+            onSuccess: function(transaction) {
+                // Create subscription
+                fetch('/api/subscriptions/', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': getCookie('csrftoken')
+                    },
+                    body: JSON.stringify({
+                        package: packageId,
+                        payment_reference: transaction.reference
+                    })
+                })
+                .then(response => response.json())
+                .then(subscription => {
+                    alert('Subscription successful!');
+                    window.location.reload();
+                });
+            }
+        });
+    };
+
+    // Helper function to get CSRF token
+    function getCookie(name) {
+        let value = `; ${document.cookie}`;
+        let parts = value.split(`; ${name}=`);
+        if (parts.length === 2) return parts.pop().split(';').shift();
+    }
+});
+</script>
+{% endblock %} 

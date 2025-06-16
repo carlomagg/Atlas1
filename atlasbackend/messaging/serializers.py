@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
-from .models import Message
+from .models import Message, ChatRoom, ChatMessage, ChatRoomMembership
 
 User = get_user_model()
 
@@ -65,4 +65,48 @@ class MessageListSerializer(serializers.ModelSerializer):
         return bool(obj.attachment)
 
     def get_replies_count(self, obj):
-        return obj.replies.count() 
+        return obj.replies.count()
+
+class ChatRoomSerializer(serializers.ModelSerializer):
+    member_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ChatRoom
+        fields = ['id', 'name', 'state', 'description', 'created_at', 'updated_at', 'is_active', 'member_count']
+        read_only_fields = ['created_at', 'updated_at']
+
+    def get_member_count(self, obj):
+        return obj.memberships.count()
+
+class ChatMessageSerializer(serializers.ModelSerializer):
+    sender_name = serializers.SerializerMethodField()
+    sender_avatar = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ChatMessage
+        fields = ['id', 'room', 'sender', 'sender_name', 'sender_avatar', 'content', 
+                 'attachment', 'attachment_name', 'created_at', 'is_admin_broadcast', 'is_pinned']
+        read_only_fields = ['sender', 'created_at']
+
+    def get_sender_name(self, obj):
+        return obj.sender.full_name
+
+    def get_sender_avatar(self, obj):
+        if obj.sender.profile_image:
+            return obj.sender.profile_image.url
+        return None
+
+class ChatRoomMembershipSerializer(serializers.ModelSerializer):
+    user_details = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ChatRoomMembership
+        fields = ['id', 'room', 'user', 'user_details', 'joined_at', 'last_read_at', 'is_muted']
+        read_only_fields = ['joined_at']
+
+    def get_user_details(self, obj):
+        return {
+            'full_name': obj.user.full_name,
+            'email': obj.user.email,
+            'profile_image': obj.user.profile_image.url if obj.user.profile_image else None
+        } 

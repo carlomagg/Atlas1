@@ -4,4 +4,7 @@ from django.apps import AppConfig
 class MessagingConfig(AppConfig):
     default_auto_field = 'django.db.models.BigAutoField'
     name = 'messaging'
-    verbose_name = 'User Messaging' 
+    verbose_name = 'User Messaging'
+
+    def ready(self):
+        import messaging.signals  # Register signals 
