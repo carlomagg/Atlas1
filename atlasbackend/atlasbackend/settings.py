@@ -64,6 +64,7 @@ INSTALLED_APPS = [
     'products',
     'locations',
     'messaging',
+    'transactions',
 ]
 
 MIDDLEWARE = [
