@@ -114,6 +114,7 @@ CORS_ALLOWED_ORIGINS = [
     'http://127.0.0.1:8000',
     'http://34.239.228.72',
     'http://34.239.228.72:3000',
+    'http://34.239.228.72:8000',
     # Add your frontend domains here
     # 'https://yourdomain.com',
     # 'https://app.yourdomain.com',
