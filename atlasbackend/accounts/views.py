@@ -46,6 +46,7 @@ from .models import PreRegistration, AgentApplication, BusinessVerification, Ref
 from django.db import models
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
 from rest_framework_simplejwt.exceptions import TokenError
+from .utils import generate_unique_atlas_id, generate_referral_code
 
 User = get_user_model()
 
@@ -1163,13 +1164,6 @@ class ReferralEarningsListView(generics.ListAPIView):
         if not self.request.user.is_agent:
             raise PermissionDenied("User is not an agent")
         return ReferralEarning.objects.filter(agent=self.request.user)
-
-def generate_referral_code():
-    """Generate a unique referral code"""
-    while True:
-        code = ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
-        if not User.objects.filter(referral_code=code).exists():
-            return code
 
 class ReferralLinkPaymentView(APIView):
     """
