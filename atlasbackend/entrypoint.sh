@@ -21,6 +21,7 @@ if not User.objects.filter(username='admin').exists():
     User.objects.create_superuser('admin', 'admin@example.com', 'adminpassword')
 EOF
 
+
 echo "Loading countries..."
 python manage.py load_countries || echo "load_countries failed or already loaded"
 
