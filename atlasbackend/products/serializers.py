@@ -44,14 +44,35 @@ class CategoryGroupSerializer(serializers.ModelSerializer):
         extra_kwargs = {'created_by': {'write_only': True}}
 
 
-class CategoryListSerializer(serializers.ModelSerializer):
-    """Simple serializer for listing categories"""
-    group_info = CategoryGroupListSerializer(source='group', read_only=True)
+class RecursiveCategorySerializer(serializers.ModelSerializer):
+    """Serializer for recursive category structure"""
+    children = serializers.SerializerMethodField()
     
     class Meta:
         model = Category
-        fields = ['id', 'name', 'slug', 'group', 'group_info']
+        fields = ['id', 'name', 'slug', 'children']
+    
+    def get_children(self, obj):
+        children = obj.children.all()
+        if children:
+            return RecursiveCategorySerializer(children, many=True).data
+        return []
+
+
+class CategoryListSerializer(serializers.ModelSerializer):
+    """Simple serializer for listing categories"""
+    group_info = CategoryGroupListSerializer(source='group', read_only=True)
+    children = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = Category
+        fields = ['id', 'name', 'slug', 'group', 'group_info', 'children']
         extra_kwargs = {'group': {'write_only': True}}
+    
+    def get_children(self, obj):
+        # For list view, only show immediate children to prevent deep recursion
+        children = obj.children.all()
+        return [{'id': child.id, 'name': child.name, 'slug': child.slug} for child in children]
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -59,7 +80,7 @@ class CategorySerializer(serializers.ModelSerializer):
     created_by_info = UserBasicSerializer(source='created_by', read_only=True)
     parent_info = CategoryListSerializer(source='parent', read_only=True)
     group_info = CategoryGroupSerializer(source='group', read_only=True)
-    children = CategoryListSerializer(many=True, read_only=True)
+    children = RecursiveCategorySerializer(many=True, read_only=True)
     
     class Meta:
         model = Category
@@ -70,7 +91,7 @@ class CategorySerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at', 'children']
         extra_kwargs = {
-            'created_by': {'write_only': True}, 
+            'created_by': {'write_only': True, 'required': False}, 
             'parent': {'required': False},
             'group': {'required': False}
         }
@@ -217,6 +238,8 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             return []
             
         ancestors = obj.category.get_ancestors(include_self=True)
+        # Reverse the list to get correct order from root to leaf
+        ancestors = list(reversed(ancestors))
         return [{"id": cat.id, "name": cat.name, "slug": cat.slug} for cat in ancestors]
 
 
