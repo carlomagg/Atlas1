@@ -252,12 +252,13 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = [
-            'id', 'title', 'description', 'category', 'subcategory',
-            'price', 'currency', 'minimum_order_quantity', 'unit_type',
-            'custom_unit', 'specifications', 'seller', 'status',
+            'id', 'title', 'product_type', 'keywords', 'article_model_no',
+            'category', 'description', 'specification', 'production_capacity',
+            'packaging_delivery', 'benefits', 'others', 'customer_feedback',
+            'questions_answers', 'specifications', 'seller', 'status',
             'rejection_reason', 'is_featured', 'is_active'
         ]
-        read_only_fields = ['status', 'rejection_reason']
+        read_only_fields = ['status', 'rejection_reason', 'seller']
         extra_kwargs = {
             'title': {
                 'error_messages': {
@@ -277,54 +278,46 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
                     'required': 'Please select a category for your product.',
                     'does_not_exist': 'The selected category does not exist. Please choose a valid category.'
                 }
-            },
-            'price': {
-                'error_messages': {
-                    'required': 'Please specify the price for your product.',
-                    'invalid': 'Please enter a valid price amount.',
-                    'min_value': 'The price cannot be negative.'
-                }
-            },
-            'minimum_order_quantity': {
-                'error_messages': {
-                    'required': 'Please specify the minimum order quantity.',
-                    'invalid': 'Please enter a valid quantity.',
-                    'min_value': 'The minimum order quantity must be at least 1.'
-                }
-            },
-            'unit_type': {
-                'error_messages': {
-                    'required': 'Please select a unit type for your product.',
-                    'invalid_choice': 'Please select a valid unit type from the available options.'
-                }
             }
         }
     
-    def validate(self, data):
-        """Validate the product data"""
-        # Validate if the seller is creating the product
+    def create(self, validated_data):
+        """Create a new product with specifications"""
+        specifications_data = validated_data.pop('specifications', [])
+        
+        # Set the current user as seller
         request = self.context.get('request')
         if request and hasattr(request, 'user'):
-            if not request.user.is_admin and 'seller' in data and data['seller'].id != request.user.id:
-                raise serializers.ValidationError({
-                    "seller": "You can only create products for yourself."
-                })
+            validated_data['seller'] = request.user
+            
+        # Create the product
+        product = super().create(validated_data)
         
-        # Validate custom unit when unit type is 'others'
-        if data.get('unit_type') == 'others' and not data.get('custom_unit'):
-            raise serializers.ValidationError({
-                "custom_unit": "Please specify a custom unit type since you selected 'Others'."
-            })
+        # Create specifications
+        for spec_data in specifications_data:
+            ProductSpecification.objects.create(product=product, **spec_data)
+            
+        return product
+    
+    def update(self, instance, validated_data):
+        """Update a product and its specifications"""
+        specifications_data = validated_data.pop('specifications', [])
         
-        # Validate subcategory belongs to the selected category
-        category = data.get('category')
-        subcategory = data.get('subcategory')
-        if category and subcategory and subcategory.category != category:
-            raise serializers.ValidationError({
-                "subcategory": "The selected subcategory does not belong to the chosen category."
-            })
+        # Remove seller from validated_data if present to prevent changes
+        validated_data.pop('seller', None)
         
-        return data
+        # Update the product
+        instance = super().update(instance, validated_data)
+        
+        # Update specifications
+        if specifications_data:
+            # Remove existing specifications
+            instance.specifications.all().delete()
+            # Create new specifications
+            for spec_data in specifications_data:
+                ProductSpecification.objects.create(product=instance, **spec_data)
+        
+        return instance
     
     def validate_specifications(self, value):
         """Validate product specifications"""
