@@ -41,4 +41,14 @@ def generate_unique_atlas_id(User):
     
     # If we reach here, we've failed to generate a unique ID after multiple attempts
     # This should be extremely rare with the current format (26+10)^8 = 2.8 trillion possibilities
-    raise ValueError("Failed to generate a unique Atlas ID after multiple attempts") 
+    raise ValueError("Failed to generate a unique Atlas ID after multiple attempts")
+
+def generate_referral_code():
+    """Generate a unique referral code"""
+    from django.contrib.auth import get_user_model
+    User = get_user_model()
+    
+    while True:
+        code = ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
+        if not User.objects.filter(referral_code=code).exists():
+            return code 

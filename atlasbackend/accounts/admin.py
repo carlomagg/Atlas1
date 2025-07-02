@@ -8,8 +8,11 @@ from django.utils.html import format_html
 from django.utils import timezone
 from django.utils.safestring import mark_safe
 from django.db import models
-
-from .models import User, PreRegistration, AgentApplication, BusinessVerification, BusinessOwner, ReferralEarning
+from .models import (
+    User, PreRegistration, AgentApplication, BusinessVerification, 
+    BusinessOwner, ReferralEarning
+)
+from .utils import generate_unique_atlas_id, generate_referral_code
 from django.contrib import messages
 from admin_portal.models import Role, UserRole
 from .forms import UserChangeForm, UserCreationForm
@@ -417,7 +420,7 @@ class CustomUserAdmin(BaseUserAdmin):
     def save_model(self, request, obj, form, change):
         creating = not obj.pk
         if creating and not obj.atlas_id:
-            obj.atlas_id = generate_unique_atlas_id()
+            obj.atlas_id = generate_unique_atlas_id(User)
         if creating and obj.is_agent and not obj.referral_code:
             obj.referral_code = generate_referral_code()
         super().save_model(request, obj, form, change)

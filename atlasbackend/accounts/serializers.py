@@ -1249,12 +1249,21 @@ class RegistrationSerializer(CountryFieldMixin, serializers.ModelSerializer):
         username = validated_data.get('username', validated_data['email'])
         validated_data['username'] = username
         
-        # Create the user
-        user = User.objects.create_user(**validated_data)
-        
-        # Generate and set Atlas ID
-        atlas_id = generate_unique_atlas_id()
-        user.atlas_id = atlas_id
+        # Generate Atlas ID
+        atlas_id = generate_unique_atlas_id(User)
+        while User.objects.filter(atlas_id=atlas_id).exists():
+            atlas_id = generate_unique_atlas_id(User)
+
+        # Create user instance
+        user = User.objects.create_user(
+            email=validated_data['email'],
+            password=validated_data['password'],
+            full_name=validated_data['full_name'],
+            phone_number=validated_data['phone_number'],
+            country=validated_data['country'],
+            atlas_id=atlas_id,
+            is_active=True
+        )
         
         # Handle referral if code was provided
         if referral_code:
@@ -1307,9 +1316,9 @@ class AgentUserRegistrationSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         # Generate Atlas ID
-        atlas_id = generate_unique_atlas_id()
+        atlas_id = generate_unique_atlas_id(User)
         while User.objects.filter(atlas_id=atlas_id).exists():
-            atlas_id = generate_unique_atlas_id()
+            atlas_id = generate_unique_atlas_id(User)
 
         # Create user instance
         user = User.objects.create_user(
