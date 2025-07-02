@@ -6,14 +6,9 @@ echo "Collecting static files..."
 python manage.py collectstatic --noinput
 
 # Run migrations
-if [ "$DJANGO_ENV" != "production" ]; then
-  echo "Running makemigrations (non-production)..."
-  python manage.py makemigrations --noinput
-  python manage.py migrate --noinput
-else
-  echo "Skipping makemigrations in production."
-  python manage.py migrate
-fi
+echo "Applying existing migrations..."
+python manage.py migrate --noinput
+
 
 echo "Setting up admin permissions..."
 python manage.py setup_admin_permissions
