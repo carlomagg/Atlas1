@@ -1,0 +1,38 @@
+# Environment variables (keep these secret)
+.env
+.env.*
+
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build/dist packaging
+dist/
+build/
+*.egg-info/
+
+# Django
+*.log
+db.sqlite3
+media/
+
+# Exclude only compiled migrations, not migration .py files
+# (Don't ignore migrations/*.py — they're needed!)
+# If this line exists, REMOVE it:
+# */migrations/
+
+# Virtual environments
+venv/
+env/
+ENV/
+
+# IDE specific files
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS specific files
+.DS_Store
+Thumbs.db
