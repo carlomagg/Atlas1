@@ -11,7 +11,7 @@ python manage.py collectstatic --noinput
 # Run migrations
 
 echo "Making migrations..."
-python manage.py make migrations --noinput
+python manage.py makemigrations --noinput
 
 echo "Applying existing migrations..."
 python manage.py migrate --noinput
