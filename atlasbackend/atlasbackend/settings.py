@@ -191,6 +191,9 @@ DATABASES = {
     }
 }
 
+# Add SQLite timeout option only if using SQLite
+if db_engine == 'django.db.backends.sqlite3':
+    DATABASES['default']['OPTIONS'] = {'timeout': 30}
 
 # Remove the problematic pragmas settings that's causing the error
 

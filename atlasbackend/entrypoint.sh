@@ -2,13 +2,15 @@
 
 set -e
 
+echo "⚠️  DATABASE CONFIGURATION BEING USED:"
+python manage.py shell -c "from django.conf import settings; print(settings.DATABASES['default'])"
+
 echo "Collecting static files..."
 python manage.py collectstatic --noinput
 
 # Run migrations
 echo "Applying existing migrations..."
 python manage.py migrate --noinput
-
 
 echo "Setting up admin permissions..."
 python manage.py setup_admin_permissions
