@@ -36,3 +36,6 @@ ENV/
 # OS specific files
 .DS_Store
 Thumbs.db
+
+#lessons learnt
+lessons_learnt
