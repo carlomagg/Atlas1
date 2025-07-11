@@ -671,10 +671,6 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
         except TypeError:
             errors['date_of_birth'] = 'Invalid date format'
             
-        # Validate ownership information
-        if data.get('ownership_status') == 'YES_25_OR_MORE' and not data.get('owners', []):
-            errors['owners'] = 'At least one owner must be provided when ownership status is YES_25_OR_MORE'
-            
         if errors:
             raise serializers.ValidationError(errors)
         
