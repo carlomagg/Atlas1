@@ -4,18 +4,18 @@ __pycache__/
 *.pyo
 *.pyd
 
-# Virtual environment
+# Virtual environment and secrets
 venv/
 .env
 
 # IDE and OS files
 *.DS_Store
-*.vscode/
-*.idea/
+.vscode/
+.idea/
 
-# Git
+# Git config (ok to ignore .git folder)
 .git
 .gitignore
 
-# Node modules (if any accidentally included)
+# Node modules (if mistakenly added)
 node_modules/

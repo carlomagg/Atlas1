@@ -32,19 +32,12 @@ jobs:
             -t irondijonathan/atlas-backend:latest \
             --push ./atlasbackend
 
-      - name: SSH into EC2 and deploy new image
+      - name: SSH into EC2 and deploy using Docker Compose
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
           script: |
-            docker pull irondijonathan/atlas-backend:latest
-            docker stop atlas-backend || true
-            docker rm atlas-backend || true
-            docker run -d \
-              --env-file /home/ubuntu/atlas-wd-backend/.env \
-              -p 8000:8000 \
-              --name atlas-backend \
-              irondijonathan/atlas-backend:latest
-              
+            cd /home/ubuntu
+            ./deploy.sh

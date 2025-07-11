@@ -2,18 +2,19 @@
 
 set -e
 
+echo "⚠️  DATABASE CONFIGURATION BEING USED:"
+python manage.py shell -c "from django.conf import settings; print(settings.DATABASES['default'])"
+
 echo "Collecting static files..."
 python manage.py collectstatic --noinput
 
 # Run migrations
-if [ "$DJANGO_ENV" != "production" ]; then
-  echo "Running makemigrations (non-production)..."
-  python manage.py makemigrations --noinput
-  python manage.py migrate --noinput
-else
-  echo "Skipping makemigrations in production."
-  python manage.py migrate
-fi
+
+echo "Making migrations..."
+python manage.py makemigrations --noinput
+
+echo "Applying existing migrations..."
+python manage.py migrate --noinput
 
 echo "Setting up admin permissions..."
 python manage.py setup_admin_permissions
@@ -25,6 +26,7 @@ User = get_user_model()
 if not User.objects.filter(username='admin').exists():
     User.objects.create_superuser('admin', 'admin@example.com', 'adminpassword')
 EOF
+
 
 echo "Loading countries..."
 python manage.py load_countries || echo "load_countries failed or already loaded"

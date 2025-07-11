@@ -1,13 +1,13 @@
-# Environment variables
+# Environment variables (keep these secret)
 .env
 .env.*
 
-# Python bytecode
+# Python bytecode and cache
 __pycache__/
 *.py[cod]
 *$py.class
 
-# Distribution / packaging
+# Build/dist packaging
 dist/
 build/
 *.egg-info/
@@ -16,6 +16,11 @@ build/
 *.log
 db.sqlite3
 media/
+
+# Exclude only compiled migrations, not migration .py files
+# (Don't ignore migrations/*.py — they're needed!)
+# If this line exists, REMOVE it:
+# */migrations/
 
 # Virtual environments
 venv/
@@ -30,4 +35,10 @@ ENV/
 
 # OS specific files
 .DS_Store
-Thumbs.db 
+Thumbs.db
+
+#lessons learnt
+lessons_learnt
+
+#lessons learnt
+lessons_learnt
