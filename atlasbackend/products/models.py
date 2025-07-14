@@ -3,6 +3,10 @@ from django.conf import settings
 from cloudinary_storage.storage import RawMediaCloudinaryStorage
 from django.utils.text import slugify
 import uuid
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+
+User = get_user_model()
 
 class CategoryGroup(models.Model):
     """
@@ -314,3 +318,104 @@ class ContactSellerRequest(models.Model):
         
     def __str__(self):
         return f"Contact request for {self.product.title} by {self.sender.email}"
+
+class ProductRequest(models.Model):
+    STATUS_CHOICES = (
+        ('ACTIVE', 'Active'),
+        ('IN_PROGRESS', 'In Progress'),
+        ('CLOSED', 'Closed'),
+        ('EXPIRED', 'Expired'),
+    )
+
+    TIME_VALIDITY_CHOICES = (
+        ('1_WEEK', '1 Week'),
+        ('2_WEEKS', '2 Weeks'),
+        ('1_MONTH', '1 Month'),
+        ('3_MONTHS', '3 Months'),
+        ('6_MONTHS', '6 Months'),
+    )
+
+    BUYING_FREQUENCY_CHOICES = (
+        ('WEEKLY', 'Weekly'),
+        ('MONTHLY', 'Monthly'),
+        ('QUARTERLY', 'Quarterly'),
+        ('YEARLY', 'Yearly'),
+        ('ONE_TIME', 'One Time'),
+    )
+
+    PIECE_UNIT_CHOICES = (
+        ('UNITS', 'Units'),
+        ('KG', 'Kilograms'),
+        ('TON', 'Tons'),
+        ('PIECES', 'Pieces'),
+        ('BOXES', 'Boxes'),
+    )
+
+    # Basic Information
+    product_name = models.CharField(max_length=255)
+    category = models.ForeignKey('products.Category', on_delete=models.SET_NULL, null=True)
+    
+    # Location Information
+    country = models.ForeignKey('locations.Country', on_delete=models.SET_NULL, null=True, blank=True)
+    state = models.ForeignKey('locations.State', on_delete=models.SET_NULL, null=True, blank=True)
+    local_government = models.ForeignKey('locations.LocalGovernment', on_delete=models.SET_NULL, null=True, blank=True)
+    
+    # Business Information
+    business_type = models.CharField(max_length=50, choices=User.BUSINESS_TYPES)
+    time_of_validity = models.CharField(max_length=20, choices=TIME_VALIDITY_CHOICES, null=True, blank=True)
+    
+    # Quantity and Price Information
+    purchase_quantity = models.IntegerField()
+    piece_unit = models.CharField(max_length=20, choices=PIECE_UNIT_CHOICES, null=True, blank=True)
+    target_unit_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    buying_frequency = models.CharField(max_length=20, choices=BUYING_FREQUENCY_CHOICES, null=True, blank=True)
+    max_budget = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    
+    # Contact Preferences
+    only_paid_members = models.BooleanField(default=False)
+    allow_all_members = models.BooleanField(default=True)
+    is_buyer = models.BooleanField(default=True)
+    is_supplier = models.BooleanField(default=False)
+    
+    # Details and Files
+    details = models.TextField()
+    attachment = models.FileField(upload_to='product_requests/', null=True, blank=True)
+    
+    # Request Status Management
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ACTIVE')
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_activity_at = models.DateTimeField(auto_now=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+    
+    # User Information
+    created_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='product_requests')
+    
+    class Meta:
+        ordering = ['-created_at']
+        
+    def __str__(self):
+        return f"{self.product_name} - {self.created_by.get_full_name()}"
+
+    def close_request(self):
+        self.status = 'CLOSED'
+        self.closed_at = timezone.now()
+        self.save()
+
+    def mark_in_progress(self):
+        if self.status == 'ACTIVE':
+            self.status = 'IN_PROGRESS'
+            self.save()
+
+class ProductRequestReply(models.Model):
+    product_request = models.ForeignKey(ProductRequest, on_delete=models.CASCADE, related_name='replies')
+    sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_request_replies')
+    message = models.TextField()
+    attachment = models.FileField(upload_to='product_request_replies/', null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at']
+        verbose_name_plural = 'Product request replies'
+
+    def __str__(self):
+        return f"Reply to {self.product_request.product_name} by {self.sender.get_full_name()}"

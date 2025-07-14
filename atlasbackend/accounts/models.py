@@ -198,11 +198,6 @@ class BusinessVerification(models.Model):
         ('OTHERS', 'Others'),
     ]
     
-    OWNERSHIP_CHOICES = [
-        ('YES_25_OR_MORE', 'Yes, at least one person owns 25% or more of this company'),
-        ('NO_25_OR_MORE', 'No, no one owns 25% or more of the company'),
-    ]
-    
     APPLICANT_OWNERSHIP_CHOICES = [
         ('OWN_25_OR_MORE', 'Yes, I own 25% or more'),
         ('OWN_LESS_THAN_25', 'Yes, I own less than 25%'),
@@ -234,7 +229,8 @@ class BusinessVerification(models.Model):
     
     # Organization Details
     products_description = models.TextField()
-      # Incorporation Details
+    
+    # Incorporation Details
     company_registration_number = models.CharField(max_length=50)
     incorporation_type = models.CharField(max_length=50, choices=INCORPORATION_TYPES)
     certificate_of_incorporation = CloudinaryField('certificate', folder='business_verification/certificates/', resource_type='raw')
@@ -256,15 +252,12 @@ class BusinessVerification(models.Model):
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='PENDING')
     submitted_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    
     processed_at = models.DateTimeField(null=True, blank=True)
     processed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='processed_verifications')
     
     # For storing rejection reason if applicable
     rejection_reason = models.TextField(blank=True, null=True)
     
-    # Ownership Information
-    ownership_status = models.CharField(max_length=20, choices=OWNERSHIP_CHOICES, default='YES_25_OR_MORE')
     # Has ownership of 25% or more
     has_ownership_25_percent = models.BooleanField(default=False)
     

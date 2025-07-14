@@ -9,7 +9,9 @@ from .models import (
     ProductReview,
     ProductSpecification,
     ProductMedia,
-    ContactSellerRequest
+    ContactSellerRequest,
+    ProductRequest,
+    ProductRequestReply
 )
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -389,4 +391,73 @@ class ContactSellerRequestSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         # Set the sender as the current user
         validated_data['sender'] = self.context['request'].user
+        return super().create(validated_data) 
+
+
+class ProductRequestReplySerializer(serializers.ModelSerializer):
+    sender_name = serializers.CharField(source='sender.get_full_name', read_only=True)
+    sender_business_name = serializers.CharField(source='sender.business_name', read_only=True)
+    
+    class Meta:
+        model = ProductRequestReply
+        fields = [
+            'id', 'product_request', 'sender', 'sender_name',
+            'sender_business_name', 'message', 'attachment',
+            'created_at'
+        ]
+        read_only_fields = ['sender', 'created_at']
+
+    def create(self, validated_data):
+        request = self.context.get('request')
+        validated_data['sender'] = request.user
+        return super().create(validated_data)
+
+class ProductRequestSerializer(serializers.ModelSerializer):
+    replies = ProductRequestReplySerializer(many=True, read_only=True)
+    category_name = serializers.CharField(source='category.name', read_only=True)
+    country_name = serializers.CharField(source='country.name', read_only=True)
+    state_name = serializers.CharField(source='state.name', read_only=True)
+    local_government_name = serializers.CharField(source='local_government.name', read_only=True)
+    created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
+    created_by_business_name = serializers.CharField(source='created_by.business_name', read_only=True)
+    
+    class Meta:
+        model = ProductRequest
+        fields = [
+            'id', 'product_name', 'category', 'category_name', 
+            'country', 'country_name', 'state', 'state_name',
+            'local_government', 'local_government_name',
+            'business_type', 'time_of_validity',
+            'purchase_quantity', 'piece_unit', 'target_unit_price',
+            'buying_frequency', 'max_budget',
+            'only_paid_members', 'allow_all_members',
+            'is_buyer', 'is_supplier', 'details', 'attachment',
+            'status', 'created_at', 'last_activity_at',
+            'created_by', 'created_by_name', 'created_by_business_name',
+            'replies'
+        ]
+        read_only_fields = ['created_by', 'status', 'created_at', 'last_activity_at']
+
+    def validate(self, data):
+        # Validate contact preferences
+        if data.get('only_paid_members') and data.get('allow_all_members'):
+            raise serializers.ValidationError({
+                "contact_preference": "Cannot select both 'only paid members' and 'allow all members'"
+            })
+            
+        # Validate buyer/supplier role
+        if data.get('is_buyer') and data.get('is_supplier'):
+            raise serializers.ValidationError({
+                "role": "Cannot be both buyer and supplier"
+            })
+        elif not data.get('is_buyer') and not data.get('is_supplier'):
+            raise serializers.ValidationError({
+                "role": "Must select either buyer or supplier role"
+            })
+
+        return data
+
+    def create(self, validated_data):
+        request = self.context.get('request')
+        validated_data['created_by'] = request.user
         return super().create(validated_data) 

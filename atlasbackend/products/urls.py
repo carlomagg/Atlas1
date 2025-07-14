@@ -2,12 +2,14 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from rest_framework_nested.routers import NestedDefaultRouter
 from . import views
+from .views import ProductRequestViewSet
 
 router = DefaultRouter()
 router.register(r'category-groups', views.CategoryGroupViewSet)
 router.register(r'categories', views.CategoryViewSet)
 router.register(r'products', views.ProductViewSet, basename='products')
 router.register(r'media', views.ProductMediaViewSet, basename='global-product-media')
+router.register(r'product-requests', ProductRequestViewSet, basename='product-requests')
 
 # Nested routes for product resources
 products_router = NestedDefaultRouter(router, r'products', lookup='product')

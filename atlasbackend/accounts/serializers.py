@@ -592,12 +592,6 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
         ('Others', 'Others')
     ])
     
-    # Define choices to match frontend radio button values
-    ownership_status = serializers.ChoiceField(choices=[
-        ('YES_25_OR_MORE', 'Yes, at least one person owns 25% or more of this company'),
-        ('NO_25_OR_MORE', 'No, no one owns 25% or more of the company'),
-    ])
-    
     # Define choices for applicant ownership dropdown
     are_you_an_owner_of_this_business = serializers.ChoiceField(choices=[
         ('OWN_25_OR_MORE', 'Yes, I own 25% or more'),
@@ -623,7 +617,7 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
             'home_address', 'applicant_state', 'applicant_local_government', 'applicant_city',
             'photo_id', 'photo_id_url',
             # Ownership
-            'has_ownership_25_percent', 'ownership_status',
+            'has_ownership_25_percent',
             # Owner details
             'owners'
         ]
@@ -646,8 +640,7 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
             'home_address': {'required': True},
             'applicant_state': {'required': True},
             'applicant_local_government': {'required': True},
-            'applicant_city': {'required': True},
-            'ownership_status': {'required': True}
+            'applicant_city': {'required': True}
         }
     
     def validate(self, data):
@@ -688,8 +681,8 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
         user.business_verification_status = 'PENDING'
         user.save()
         
-        # Set has_ownership_25_percent based on ownership_status
-        if validated_data.get('ownership_status') == 'YES_25_OR_MORE':
+        # Set has_ownership_25_percent based on applicant ownership choice
+        if validated_data.get('are_you_an_owner_of_this_business') == 'OWN_25_OR_MORE':
             validated_data['has_ownership_25_percent'] = True
         else:
             validated_data['has_ownership_25_percent'] = False
@@ -712,7 +705,19 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({
                     'certificate_of_incorporation': f'Error uploading certificate: {str(e)}'
                 })
-        
+                
+        # Handle certificate URL if provided instead of file
+        elif validated_data.get('certificate_of_incorporation_url'):
+            result = upload(
+                validated_data['certificate_of_incorporation_url'],
+                folder='business_verification/certificates/',
+                resource_type='raw',
+                use_filename=True
+            )
+            # Store just the public_id
+            validated_data['certificate_of_incorporation'] = result['public_id']
+            del validated_data['certificate_of_incorporation_url']
+            
         # Handle photo ID file upload
         if validated_data.get('photo_id'):
             try:
@@ -728,29 +733,9 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({
                     'photo_id': f'Error uploading photo ID: {str(e)}'
                 })
-        
-        # Handle file URLs by uploading them to Cloudinary
-        from cloudinary.uploader import upload
-        
-        # Handle certificate of incorporation
-        if validated_data.get('certificate_of_incorporation_url'):
-            try:
-                result = upload(
-                    validated_data['certificate_of_incorporation_url'],
-                    folder='business_verification/certificates/',
-                    resource_type='raw',
-                    use_filename=True
-                )
-                # Store just the public_id
-                validated_data['certificate_of_incorporation'] = result['public_id']
-                del validated_data['certificate_of_incorporation_url']
-            except Exception as e:
-                raise serializers.ValidationError({
-                    'certificate_of_incorporation': f'Error uploading certificate: {str(e)}'
-                })
-        
-        # Handle photo ID
-        if validated_data.get('photo_id_url'):
+                
+        # Handle photo ID URL if provided
+        elif validated_data.get('photo_id_url'):
             try:
                 result = upload(
                     validated_data['photo_id_url'],

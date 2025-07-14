@@ -20,7 +20,8 @@ from .models import (
     ProductBrochure,
     ProductReview,
     ProductMedia,
-    ContactSellerRequest
+    ContactSellerRequest,
+    ProductRequest
 )
 from .serializers import (
     CategorySerializer,
@@ -36,9 +37,12 @@ from .serializers import (
     ProductReviewSerializer,
     ProductMediaSerializer,
     ProductApprovalSerializer,
-    ContactSellerRequestSerializer
+    ContactSellerRequestSerializer,
+    ProductRequestSerializer,
+    ProductRequestReplySerializer
 )
 from django_filters.rest_framework import DjangoFilterBackend
+from messaging.models import Message
 
 
 class IsOwnerOrAdmin(IsAuthenticated):
@@ -1384,3 +1388,91 @@ Sourcing Details: {contact_request.sourcing_details}
             )
             
         return response 
+
+
+class ProductRequestViewSet(viewsets.ModelViewSet):
+    serializer_class = ProductRequestSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
+    filterset_fields = ['status', 'business_type', 'category', 'is_buyer', 'is_supplier']
+    ordering_fields = ['created_at', 'last_activity_at']
+    ordering = ['-created_at']
+    parser_classes = [MultiPartParser, FormParser, JSONParser]  # Added JSONParser
+
+    def get_queryset(self):
+        queryset = ProductRequest.objects.all()
+        
+        # Filter by active status by default, unless status is specified
+        if not self.request.query_params.get('status'):
+            queryset = queryset.exclude(status__in=['CLOSED', 'EXPIRED'])
+            
+        return queryset
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+    @action(detail=True, methods=['post'])
+    def close(self, request, pk=None):
+        product_request = self.get_object()
+        
+        # Only creator can close their request
+        if product_request.created_by != request.user:
+            return Response(
+                {"detail": "Only the creator can close this request"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+            
+        product_request.close_request()
+        serializer = self.get_serializer(product_request)
+        return Response(serializer.data)
+
+    @action(detail=True, methods=['post'])
+    def reply(self, request, pk=None):
+        product_request = self.get_object()
+        
+        # Check if user can reply (premium member check)
+        if product_request.only_paid_members and not request.user.is_premium:
+            return Response(
+                {"detail": "Only premium members can reply to this request"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+            
+        # Don't allow replies to closed/expired requests
+        if product_request.status in ['CLOSED', 'EXPIRED']:
+            return Response(
+                {"detail": "Cannot reply to closed or expired requests"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+            
+        # Create reply
+        serializer = ProductRequestReplySerializer(
+            data=request.data,
+            context={'request': request}
+        )
+        if serializer.is_valid():
+            serializer.save(
+                product_request=product_request,
+                sender=request.user
+            )
+            
+            # Mark request as in progress when first reply is received
+            product_request.mark_in_progress()
+            
+            # Get message data based on request content type
+            message_data = {
+                'sender': request.user,
+                'recipient': product_request.created_by,
+                'subject': f"New reply to your request: {product_request.product_name}",
+                'body': request.data.get('message', ''),
+            }
+            
+            # Add attachment if present
+            if 'attachment' in request.FILES:
+                message_data['attachment'] = request.FILES['attachment']
+                message_data['attachment_name'] = request.FILES['attachment'].name
+            
+            # Create notification message
+            Message.objects.create(**message_data)
+            
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST) 

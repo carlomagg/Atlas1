@@ -9,7 +9,9 @@ from .models import (
     ProductBrochure,
     ProductReview,
     ProductSpecification,
-    ProductMedia
+    ProductMedia,
+    ProductRequest,
+    ProductRequestReply
 )
 from django.utils import timezone
 from django.contrib import messages
@@ -49,6 +51,12 @@ class ProductSpecificationInline(admin.TabularInline):
 class ProductMediaInline(admin.TabularInline):
     model = ProductMedia
     extra = 1
+
+class ProductRequestReplyInline(admin.TabularInline):
+    model = ProductRequestReply
+    extra = 0
+    readonly_fields = ['created_at']
+    fields = ['sender', 'message', 'attachment', 'created_at']
 
 @admin.register(CategoryGroup)
 class CategoryGroupAdmin(admin.ModelAdmin):
@@ -368,3 +376,88 @@ class ProductVideoAdmin(admin.ModelAdmin):
         extra_context = extra_context or {}
         extra_context['title'] = "Product Videos (Deprecated - Use Product Media instead)"
         return super().changelist_view(request, extra_context=extra_context)
+
+@admin.register(ProductRequest)
+class ProductRequestAdmin(admin.ModelAdmin):
+    list_display = [
+        'product_name', 
+        'created_by', 
+        'business_type',
+        'status',
+        'created_at',
+        'is_buyer',
+        'is_supplier',
+        'only_paid_members'
+    ]
+    list_filter = [
+        'status',
+        'business_type',
+        'is_buyer',
+        'is_supplier',
+        'only_paid_members',
+        'created_at'
+    ]
+    search_fields = [
+        'product_name',
+        'created_by__email',
+        'created_by__full_name',
+        'details'
+    ]
+    readonly_fields = [
+        'created_at',
+        'last_activity_at',
+        'closed_at'
+    ]
+    inlines = [ProductRequestReplyInline]
+    fieldsets = [
+        ('Basic Information', {
+            'fields': [
+                'product_name',
+                'category',
+                'business_type',
+                'created_by'
+            ]
+        }),
+        ('Location', {
+            'fields': [
+                'country',
+                'state',
+                'local_government'
+            ]
+        }),
+        ('Request Details', {
+            'fields': [
+                'purchase_quantity',
+                'piece_unit',
+                'target_unit_price',
+                'buying_frequency',
+                'max_budget',
+                'time_of_validity',
+                'details',
+                'attachment'
+            ]
+        }),
+        ('Contact Preferences', {
+            'fields': [
+                'only_paid_members',
+                'allow_all_members',
+                'is_buyer',
+                'is_supplier'
+            ]
+        }),
+        ('Status Information', {
+            'fields': [
+                'status',
+                'created_at',
+                'last_activity_at',
+                'closed_at'
+            ]
+        })
+    ]
+
+@admin.register(ProductRequestReply)
+class ProductRequestReplyAdmin(admin.ModelAdmin):
+    list_display = ['product_request', 'sender', 'created_at']
+    list_filter = ['created_at', 'sender']
+    search_fields = ['message', 'sender__email', 'product_request__product_name']
+    readonly_fields = ['created_at']
