@@ -950,6 +950,7 @@ def create_product_with_media(request):
     For multipart/form-data, the payload should have the following structure:
     - product_data (JSON string): The product data
     - media_files (files): The media files to upload
+    - additional_files (files): Optional files for product fields
     
     For application/json, the payload should have the following structure:
     ```
@@ -995,6 +996,20 @@ def create_product_with_media(request):
                 "media_type": "video",
                 "title": "Product Demo Video"
             }
+        ],
+        "additional_files": [
+            {
+                "file": "base64_encoded_file_content",
+                "filename": "specs.pdf",
+                "field_type": "specification",
+                "title": "Detailed Specifications"
+            },
+            {
+                "file": "base64_encoded_file_content",
+                "filename": "benefits.pdf",
+                "field_type": "benefits",
+                "title": "Product Benefits Document"
+            }
         ]
     }
     ```
@@ -1004,7 +1019,6 @@ def create_product_with_media(request):
         400 Bad Request - Invalid data provided
         401 Unauthorized - User not authenticated
     """
-    
     try:
         # Determine if this is a JSON request or a multipart/form-data request
         content_type = request.content_type.lower()
@@ -1098,15 +1112,15 @@ def create_product_with_media(request):
                     except Exception as e:
                         print(f"Error processing media item {i+1}: {str(e)}")
                 
-                # Process brochures for JSON requests
-                brochure_items = request_data.get('brochure_items', [])
-                for i, brochure_item in enumerate(brochure_items):
-                    if 'base64_data' not in brochure_item:
+                # Process additional files for JSON requests
+                additional_files = request_data.get('additional_files', [])
+                for i, file_item in enumerate(additional_files):
+                    if 'base64_data' not in file_item or 'field_type' not in file_item:
                         continue
                     
                     try:
                         # Extract file format and content
-                        base64_data = brochure_item.get('base64_data', '')
+                        base64_data = file_item.get('base64_data', '')
                         if not base64_data or ',' not in base64_data:
                             continue
                             
@@ -1115,22 +1129,23 @@ def create_product_with_media(request):
                         
                         # Create a ContentFile from the base64 data
                         binary_data = base64.b64decode(base64_content)
-                        file_name = f"brochure_{i}.{file_format}"
+                        file_name = f"additional_{i}.{file_format}"
                         file_content = ContentFile(binary_data, name=file_name)
                         
-                        brochure_data = {
+                        additional_file_data = {
                             'file': file_content,
-                            'title': brochure_item.get('title', f"Brochure {i+1}"),
+                            'field_type': file_item['field_type'],
+                            'title': file_item.get('title', f"Additional File {i+1}"),
                         }
                         
-                        brochure_serializer = ProductBrochureSerializer(data=brochure_data)
-                        if brochure_serializer.is_valid():
-                            brochure_serializer.save(product=product)
+                        additional_file_serializer = ProductAdditionalFileSerializer(data=additional_file_data)
+                        if additional_file_serializer.is_valid():
+                            additional_file_serializer.save(product=product)
                         else:
                             # Log the error but continue processing other files
-                            print(f"Error saving brochure {i+1}: {brochure_serializer.errors}")
+                            print(f"Error saving additional file {i+1}: {additional_file_serializer.errors}")
                     except Exception as e:
-                        print(f"Error processing brochure item {i+1}: {str(e)}")
+                        print(f"Error processing additional file {i+1}: {str(e)}")
                 
                 # Return the created product with details
                 return Response(
@@ -1141,7 +1156,7 @@ def create_product_with_media(request):
             return Response(product_serializer.errors, status=status.HTTP_400_BAD_REQUEST)
             
         else:
-            # Handle multipart/form-data request (original implementation)
+            # Handle multipart/form-data request
             # Extract product data from the form
             product_data = json.loads(request.data.get('product_data', '{}'))
             
@@ -1209,21 +1224,30 @@ def create_product_with_media(request):
                         # Log the error but continue processing other files
                         print(f"Error saving video {i+1}: {media_serializer.errors}")
                 
-                # Process brochures
-                brochures = request.FILES.getlist('brochures')
-                brochure_titles = request.POST.getlist('brochure_titles', [])
-                for i, brochure_file in enumerate(brochures):
-                    title = brochure_titles[i] if i < len(brochure_titles) else f"Brochure {i+1}"
-                    brochure_data = {
-                        'file': brochure_file,
+                # Process additional files
+                additional_files = request.FILES.getlist('additional_files')
+                field_types = request.POST.getlist('field_types', [])
+                file_titles = request.POST.getlist('file_titles', [])
+                
+                for i, file in enumerate(additional_files):
+                    field_type = field_types[i] if i < len(field_types) else None
+                    if not field_type:
+                        continue
+                        
+                    title = file_titles[i] if i < len(file_titles) else f"Additional File {i+1}"
+                    
+                    additional_file_data = {
+                        'file': file,
+                        'field_type': field_type,
                         'title': title
                     }
-                    brochure_serializer = ProductBrochureSerializer(data=brochure_data)
-                    if brochure_serializer.is_valid():
-                        brochure_serializer.save(product=product)
+                    
+                    additional_file_serializer = ProductAdditionalFileSerializer(data=additional_file_data)
+                    if additional_file_serializer.is_valid():
+                        additional_file_serializer.save(product=product)
                     else:
                         # Log the error but continue processing other files
-                        print(f"Error saving brochure {i+1}: {brochure_serializer.errors}")
+                        print(f"Error saving additional file {i+1}: {additional_file_serializer.errors}")
                 
                 # Return the created product with details
                 return Response(

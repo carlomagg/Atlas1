@@ -1,17 +1,18 @@
 from rest_framework import serializers
 from .models import (
-    Category, 
+    Category,
     CategoryGroup,
-    Product, 
-    ProductImage, 
-    ProductVideo, 
-    ProductBrochure, 
+    Product,
+    ProductImage,
+    ProductVideo,
+    ProductBrochure,
     ProductReview,
-    ProductSpecification,
     ProductMedia,
+    ProductSpecification,
     ContactSellerRequest,
     ProductRequest,
-    ProductRequestReply
+    ProductRequestReply,
+    ProductAdditionalFile
 )
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -35,11 +36,11 @@ class CategoryGroupListSerializer(serializers.ModelSerializer):
 class CategoryGroupSerializer(serializers.ModelSerializer):
     """Detailed serializer for CategoryGroup model"""
     created_by_info = UserBasicSerializer(source='created_by', read_only=True)
-    
+
     class Meta:
         model = CategoryGroup
         fields = [
-            'id', 'name', 'description', 'slug', 
+            'id', 'name', 'description', 'slug',
             'created_by', 'created_by_info', 'created_at', 'updated_at'
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at']
@@ -49,11 +50,11 @@ class CategoryGroupSerializer(serializers.ModelSerializer):
 class RecursiveCategorySerializer(serializers.ModelSerializer):
     """Serializer for recursive category structure"""
     children = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = Category
         fields = ['id', 'name', 'slug', 'children']
-    
+
     def get_children(self, obj):
         children = obj.children.all()
         if children:
@@ -65,12 +66,12 @@ class CategoryListSerializer(serializers.ModelSerializer):
     """Simple serializer for listing categories"""
     group_info = CategoryGroupListSerializer(source='group', read_only=True)
     children = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = Category
         fields = ['id', 'name', 'slug', 'group', 'group_info', 'children']
         extra_kwargs = {'group': {'write_only': True}}
-    
+
     def get_children(self, obj):
         # For list view, only show immediate children to prevent deep recursion
         children = obj.children.all()
@@ -83,17 +84,17 @@ class CategorySerializer(serializers.ModelSerializer):
     parent_info = CategoryListSerializer(source='parent', read_only=True)
     group_info = CategoryGroupSerializer(source='group', read_only=True)
     children = RecursiveCategorySerializer(many=True, read_only=True)
-    
+
     class Meta:
         model = Category
         fields = [
-            'id', 'name', 'description', 'slug', 'parent', 'parent_info', 
-            'group', 'group_info', 'children', 'created_by', 'created_by_info', 
+            'id', 'name', 'description', 'slug', 'parent', 'parent_info',
+            'group', 'group_info', 'children', 'created_by', 'created_by_info',
             'created_at', 'updated_at'
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at', 'children']
         extra_kwargs = {
-            'created_by': {'write_only': True, 'required': False}, 
+            'created_by': {'write_only': True, 'required': False},
             'parent': {'required': False},
             'group': {'required': False}
         }
@@ -142,7 +143,7 @@ class ProductMediaSerializer(serializers.ModelSerializer):
 class ProductReviewSerializer(serializers.ModelSerializer):
     """Serializer for ProductReview model"""
     user_info = UserBasicSerializer(source='user', read_only=True)
-    
+
     class Meta:
         model = ProductReview
         fields = ['id', 'rating', 'comment', 'user', 'user_info', 'created_at', 'updated_at']
@@ -156,7 +157,7 @@ class ProductListSerializer(serializers.ModelSerializer):
     seller_info = UserBasicSerializer(source='seller', read_only=True)
     primary_image = serializers.SerializerMethodField()
     average_rating = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = Product
         fields = [
@@ -169,16 +170,16 @@ class ProductListSerializer(serializers.ModelSerializer):
             'category': {'write_only': True},
             'seller': {'write_only': True}
         }
-    
+
     def get_primary_image(self, obj):
         primary_image = obj.images.filter(is_primary=True).first()
         if not primary_image:
             primary_image = obj.images.first()
-        
+
         if primary_image:
             return ProductImageSerializer(primary_image).data.get('image')
         return None
-    
+
     def get_average_rating(self, obj):
         reviews = obj.reviews.all()
         if reviews:
@@ -190,59 +191,100 @@ class ProductSerializer(serializers.ModelSerializer):
     """Base serializer for Product model"""
     category_name = serializers.StringRelatedField(source='category')
     media = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = Product
         fields = [
             'id', 'title', 'slug', 'product_type', 'category',
-            'category_name', 'seller', 'media', 'is_active', 
+            'category_name', 'seller', 'media', 'is_active',
             'is_featured', 'created_at', 'status'
         ]
-        
+
     def get_media(self, obj):
         # Get primary image or first image if no primary
         primary_media = obj.media.filter(media_type='image', is_primary=True).first()
         if not primary_media:
             primary_media = obj.media.filter(media_type='image').first()
-            
+
         if primary_media:
             return ProductMediaSerializer(primary_media).data
         return None
 
 
+class ProductAdditionalFileSerializer(serializers.ModelSerializer):
+    """Serializer for ProductAdditionalFile model"""
+    class Meta:
+        model = ProductAdditionalFile
+        fields = ['id', 'file', 'field_type', 'title', 'created_at']
+        read_only_fields = ['created_at']
+
 class ProductDetailSerializer(serializers.ModelSerializer):
-    """Detailed serializer for Product model including all fields and relations"""
+    """Detailed serializer for Product model"""
     category_name = serializers.StringRelatedField(source='category')
-    category_path = serializers.SerializerMethodField()
-    seller_details = UserBasicSerializer(source='seller', read_only=True)
+    seller_name = serializers.SerializerMethodField()
     media = ProductMediaSerializer(many=True, read_only=True)
-    brochures = ProductBrochureSerializer(many=True, read_only=True)
-    related_products = ProductSerializer(many=True, read_only=True)
     specifications = ProductSpecificationSerializer(many=True, read_only=True)
+    
+    # Additional files for each field
+    description_files = serializers.SerializerMethodField()
+    specification_files = serializers.SerializerMethodField()
+    production_capacity_files = serializers.SerializerMethodField()
+    packaging_delivery_files = serializers.SerializerMethodField()
+    benefits_files = serializers.SerializerMethodField()
+    others_files = serializers.SerializerMethodField()
+    customer_feedback_files = serializers.SerializerMethodField()
+    questions_answers_files = serializers.SerializerMethodField()
     
     class Meta:
         model = Product
         fields = [
-            'id', 'title', 'slug', 'product_type', 'keywords', 
-            'article_model_no', 'category', 'category_name', 
-            'category_path', 'description', 'specification', 
-            'specifications', 'production_capacity', 
-            'packaging_delivery', 'benefits', 'others',
-            'customer_feedback', 'questions_answers', 'seller',
-            'seller_details', 'media', 'brochures', 'related_products',
-            'is_active', 'is_featured', 'view_count', 
-            'created_at', 'updated_at', 'status'
+            'id', 'title', 'slug', 'product_type', 'keywords',
+            'article_model_no', 'category', 'category_name',
+            'description', 'description_files',
+            'specification', 'specification_files',
+            'production_capacity', 'production_capacity_files',
+            'packaging_delivery', 'packaging_delivery_files',
+            'benefits', 'benefits_files',
+            'others', 'others_files',
+            'customer_feedback', 'customer_feedback_files',
+            'questions_answers', 'questions_answers_files',
+            'seller', 'seller_name', 'status', 'rejection_reason',
+            'is_active', 'is_featured', 'created_at', 'updated_at',
+            'view_count', 'media', 'specifications'
         ]
-        
-    def get_category_path(self, obj):
-        """Get the full category path for product"""
-        if not obj.category:
-            return []
-            
-        ancestors = obj.category.get_ancestors(include_self=True)
-        # Reverse the list to get correct order from root to leaf
-        ancestors = list(reversed(ancestors))
-        return [{"id": cat.id, "name": cat.name, "slug": cat.slug} for cat in ancestors]
+        read_only_fields = ['slug', 'created_at', 'updated_at', 'view_count']
+    
+    def get_seller_name(self, obj):
+        return obj.seller.get_full_name() if obj.seller else None
+
+    def get_field_files(self, obj, field_type):
+        """Helper method to get files for a specific field"""
+        files = obj.additional_files.filter(field_type=field_type)
+        return ProductAdditionalFileSerializer(files, many=True).data if files.exists() else []
+
+    def get_description_files(self, obj):
+        return self.get_field_files(obj, 'description')
+
+    def get_specification_files(self, obj):
+        return self.get_field_files(obj, 'specification')
+
+    def get_production_capacity_files(self, obj):
+        return self.get_field_files(obj, 'production_capacity')
+
+    def get_packaging_delivery_files(self, obj):
+        return self.get_field_files(obj, 'packaging_delivery')
+
+    def get_benefits_files(self, obj):
+        return self.get_field_files(obj, 'benefits')
+
+    def get_others_files(self, obj):
+        return self.get_field_files(obj, 'others')
+
+    def get_customer_feedback_files(self, obj):
+        return self.get_field_files(obj, 'customer_feedback')
+
+    def get_questions_answers_files(self, obj):
+        return self.get_field_files(obj, 'questions_answers')
 
 
 class ProductCreateUpdateSerializer(serializers.ModelSerializer):
@@ -250,7 +292,7 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
     Serializer for creating and updating products
     """
     specifications = ProductSpecificationSerializer(many=True, required=False)
-    
+
     class Meta:
         model = Product
         fields = [
@@ -282,35 +324,35 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
                 }
             }
         }
-    
+
     def create(self, validated_data):
         """Create a new product with specifications"""
         specifications_data = validated_data.pop('specifications', [])
-        
+
         # Set the current user as seller
         request = self.context.get('request')
         if request and hasattr(request, 'user'):
             validated_data['seller'] = request.user
-            
+
         # Create the product
         product = super().create(validated_data)
-        
+
         # Create specifications
         for spec_data in specifications_data:
             ProductSpecification.objects.create(product=product, **spec_data)
-            
+
         return product
-    
+
     def update(self, instance, validated_data):
         """Update a product and its specifications"""
         specifications_data = validated_data.pop('specifications', [])
-        
+
         # Remove seller from validated_data if present to prevent changes
         validated_data.pop('seller', None)
-        
+
         # Update the product
         instance = super().update(instance, validated_data)
-        
+
         # Update specifications
         if specifications_data:
             # Remove existing specifications
@@ -318,9 +360,9 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
             # Create new specifications
             for spec_data in specifications_data:
                 ProductSpecification.objects.create(product=instance, **spec_data)
-        
+
         return instance
-    
+
     def validate_specifications(self, value):
         """Validate product specifications"""
         if value:
@@ -338,36 +380,36 @@ class ProductApprovalSerializer(serializers.ModelSerializer):
     """
     status = serializers.ChoiceField(choices=['APPROVED', 'REJECTED'])
     rejection_reason = serializers.CharField(required=False, allow_blank=True)
-    
+
     class Meta:
         model = Product
         fields = ['status', 'rejection_reason']
-    
+
     def validate(self, attrs):
         # If status is REJECTED, rejection_reason is required
         if attrs.get('status') == 'REJECTED' and not attrs.get('rejection_reason'):
             raise serializers.ValidationError({"rejection_reason": "Rejection reason is required when rejecting a product"})
         return attrs
-    
+
     def update(self, instance, validated_data):
         from django.utils import timezone
-        
+
         # Get the admin processing the product
         admin = self.context['request'].user
-        
+
         # Update the product status
         instance.status = validated_data.get('status', instance.status)
-        
+
         # If rejecting, add the rejection reason
         if instance.status == 'REJECTED':
             instance.rejection_reason = validated_data.get('rejection_reason')
-        
+
         # Mark as processed
         instance.processed_at = timezone.now()
         instance.processed_by = admin
-        
+
         instance.save()
-        return instance 
+        return instance
 
 
 class ContactSellerRequestSerializer(serializers.ModelSerializer):
@@ -375,11 +417,11 @@ class ContactSellerRequestSerializer(serializers.ModelSerializer):
     class Meta:
         model = ContactSellerRequest
         fields = [
-            'id', 'product', 'quantity', 'unit_type', 
+            'id', 'product', 'quantity', 'unit_type',
             'custom_unit', 'sourcing_details', 'created_at'
         ]
         read_only_fields = ['created_at']
-        
+
     def validate(self, data):
         # Validate that custom_unit is provided when unit_type is 'others'
         if data.get('unit_type') == 'others' and not data.get('custom_unit'):
@@ -387,17 +429,17 @@ class ContactSellerRequestSerializer(serializers.ModelSerializer):
                 'custom_unit': 'Custom unit is required when unit type is Others'
             })
         return data
-        
+
     def create(self, validated_data):
         # Set the sender as the current user
         validated_data['sender'] = self.context['request'].user
-        return super().create(validated_data) 
+        return super().create(validated_data)
 
 
 class ProductRequestReplySerializer(serializers.ModelSerializer):
     sender_name = serializers.CharField(source='sender.get_full_name', read_only=True)
     sender_business_name = serializers.CharField(source='sender.business_name', read_only=True)
-    
+
     class Meta:
         model = ProductRequestReply
         fields = [
@@ -420,11 +462,11 @@ class ProductRequestSerializer(serializers.ModelSerializer):
     local_government_name = serializers.CharField(source='local_government.name', read_only=True)
     created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
     created_by_business_name = serializers.CharField(source='created_by.business_name', read_only=True)
-    
+
     class Meta:
         model = ProductRequest
         fields = [
-            'id', 'product_name', 'category', 'category_name', 
+            'id', 'product_name', 'category', 'category_name',
             'country', 'country_name', 'state', 'state_name',
             'local_government', 'local_government_name',
             'business_type', 'time_of_validity',
@@ -444,7 +486,7 @@ class ProductRequestSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({
                 "contact_preference": "Cannot select both 'only paid members' and 'allow all members'"
             })
-            
+
         # Validate buyer/supplier role
         if data.get('is_buyer') and data.get('is_supplier'):
             raise serializers.ValidationError({

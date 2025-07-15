@@ -419,3 +419,37 @@ class ProductRequestReply(models.Model):
 
     def __str__(self):
         return f"Reply to {self.product_request.product_name} by {self.sender.get_full_name()}"
+
+def product_additional_file_path(instance, filename):
+    """Generate path for additional product files"""
+    return f'products/{instance.product.id}/additional_files/{uuid.uuid4()}/{filename}'
+
+class ProductAdditionalFile(models.Model):
+    """
+    Model for storing additional product files (PDFs, images, etc.)
+    These are optional files that complement or replace text fields
+    """
+    FIELD_CHOICES = [
+        ('description', 'Product Description'),
+        ('specification', 'Product Specification'),
+        ('production_capacity', 'Production Capacity'),
+        ('packaging_delivery', 'Packaging & Delivery'),
+        ('benefits', 'Benefits of Product'),
+        ('others', 'Others'),
+        ('customer_feedback', 'Customer Feedback'),
+        ('questions_answers', 'Questions and Answers'),
+    ]
+    
+    product = models.ForeignKey('Product', on_delete=models.CASCADE, related_name='additional_files')
+    file = models.FileField(upload_to=product_additional_file_path, storage=RawMediaCloudinaryStorage())
+    field_type = models.CharField(max_length=50, choices=FIELD_CHOICES, help_text="The field this file is associated with")
+    title = models.CharField(max_length=100, blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'Additional Product File'
+        verbose_name_plural = 'Additional Product Files'
+        
+    def __str__(self):
+        return f"Additional file ({self.get_field_type_display()}) for {self.product.title}"
