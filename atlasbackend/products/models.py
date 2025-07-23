@@ -355,10 +355,10 @@ class ProductRequest(models.Model):
     product_name = models.CharField(max_length=255)
     category = models.ForeignKey('products.Category', on_delete=models.SET_NULL, null=True)
     
-    # Location Information
-    country = models.ForeignKey('locations.Country', on_delete=models.SET_NULL, null=True, blank=True)
-    state = models.ForeignKey('locations.State', on_delete=models.SET_NULL, null=True, blank=True)
-    local_government = models.ForeignKey('locations.LocalGovernment', on_delete=models.SET_NULL, null=True, blank=True)
+    # Location Information (text fields)
+    country_text = models.CharField(max_length=100, null=True, blank=True)
+    state_text = models.CharField(max_length=100, null=True, blank=True)
+    local_government_text = models.CharField(max_length=100, null=True, blank=True)
     
     # Business Information
     business_type = models.CharField(max_length=50, choices=User.BUSINESS_TYPES)

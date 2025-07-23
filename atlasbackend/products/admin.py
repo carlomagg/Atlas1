@@ -401,7 +401,10 @@ class ProductRequestAdmin(admin.ModelAdmin):
         'product_name',
         'created_by__email',
         'created_by__full_name',
-        'details'
+        'details',
+        'country_text',
+        'state_text',
+        'local_government_text'
     ]
     readonly_fields = [
         'created_at',
@@ -420,9 +423,9 @@ class ProductRequestAdmin(admin.ModelAdmin):
         }),
         ('Location', {
             'fields': [
-                'country',
-                'state',
-                'local_government'
+                'country_text',
+                'state_text',
+                'local_government_text'
             ]
         }),
         ('Request Details', {

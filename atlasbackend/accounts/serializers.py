@@ -554,11 +554,16 @@ class BusinessOwnerSerializer(serializers.ModelSerializer):
     """
     photo_id = serializers.FileField(required=False)
     photo_id_url = serializers.URLField(required=False)
+    firstname = serializers.CharField(write_only=True, required=False)
+    lastname = serializers.CharField(write_only=True, required=False)
+    first_name = serializers.CharField(write_only=True, required=False)
+    last_name = serializers.CharField(write_only=True, required=False)
     
     class Meta:
         model = BusinessOwner
         fields = [
-            'name', 'ownership_percentage', 'phone_number', 'date_of_birth', 
+            'firstname', 'lastname', 'first_name', 'last_name', 'name', 
+            'ownership_percentage', 'phone_number', 'date_of_birth', 
             'country_of_citizenship', 'national_id_number', 'country_of_residence',
             'home_address', 'state', 'relationship_to_company', 'local_government',
             'city', 'photo_id', 'photo_id_url'
@@ -569,6 +574,30 @@ class BusinessOwnerSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({
                 'photo_id': 'Please provide either a file upload or URL for photo ID'
             })
+            
+        # Handle both firstname/lastname and first_name/last_name formats
+        firstname = data.get('firstname') or data.get('first_name')
+        lastname = data.get('lastname') or data.get('last_name')
+        
+        if not firstname:
+            raise serializers.ValidationError({
+                'firstname': 'Either firstname or first_name is required.'
+            })
+            
+        if not lastname:
+            raise serializers.ValidationError({
+                'lastname': 'Either lastname or last_name is required.'
+            })
+            
+        # Combine into name field and remove individual fields
+        data['name'] = f"{firstname} {lastname}"
+        
+        # Remove all variations of the name fields
+        data.pop('firstname', None)
+        data.pop('lastname', None)
+        data.pop('first_name', None)
+        data.pop('last_name', None)
+            
         return data
 
 class BusinessVerificationSerializer(serializers.ModelSerializer):

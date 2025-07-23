@@ -221,7 +221,7 @@ class ProductAdditionalFileSerializer(serializers.ModelSerializer):
 class ProductDetailSerializer(serializers.ModelSerializer):
     """Detailed serializer for Product model"""
     category_name = serializers.StringRelatedField(source='category')
-    seller_name = serializers.SerializerMethodField()
+    seller_info = UserBasicSerializer(source='seller', read_only=True)
     media = ProductMediaSerializer(many=True, read_only=True)
     specifications = ProductSpecificationSerializer(many=True, read_only=True)
     
@@ -248,7 +248,7 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             'others', 'others_files',
             'customer_feedback', 'customer_feedback_files',
             'questions_answers', 'questions_answers_files',
-            'seller', 'seller_name', 'status', 'rejection_reason',
+            'seller', 'seller_info', 'status', 'rejection_reason',
             'is_active', 'is_featured', 'created_at', 'updated_at',
             'view_count', 'media', 'specifications'
         ]
@@ -457,9 +457,6 @@ class ProductRequestReplySerializer(serializers.ModelSerializer):
 class ProductRequestSerializer(serializers.ModelSerializer):
     replies = ProductRequestReplySerializer(many=True, read_only=True)
     category_name = serializers.CharField(source='category.name', read_only=True)
-    country_name = serializers.CharField(source='country.name', read_only=True)
-    state_name = serializers.CharField(source='state.name', read_only=True)
-    local_government_name = serializers.CharField(source='local_government.name', read_only=True)
     created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
     created_by_business_name = serializers.CharField(source='created_by.business_name', read_only=True)
 
@@ -467,8 +464,7 @@ class ProductRequestSerializer(serializers.ModelSerializer):
         model = ProductRequest
         fields = [
             'id', 'product_name', 'category', 'category_name',
-            'country', 'country_name', 'state', 'state_name',
-            'local_government', 'local_government_name',
+            'country_text', 'state_text', 'local_government_text',
             'business_type', 'time_of_validity',
             'purchase_quantity', 'piece_unit', 'target_unit_price',
             'buying_frequency', 'max_budget',

@@ -1,28 +1,29 @@
 # Dockerfile
 
-FROM python:3.10-slim
+FROM python:3.9
 
+# Set environment variables
 ENV PYTHONDONTWRITEBYTECODE 1
 ENV PYTHONUNBUFFERED 1
 
+# Set work directory
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y \
-    gcc postgresql libpq-dev netcat-openbsd \
-    && rm -rf /var/lib/apt/lists/*
+# Install dependencies
+COPY requirements.txt /app/
+RUN pip install --no-cache-dir -r requirements.txt
 
-COPY requirements.txt .
-RUN pip install --upgrade pip && pip install -r requirements.txt
+# Copy project
+COPY . /app/
 
-# Copy all app files
-COPY . .
+# Install nginx
+RUN apt-get update && apt-get install -y nginx
 
-# Add entrypoint script
-COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+# Copy nginx configuration
+COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-EXPOSE 8000
+# Collect static files
+RUN python manage.py collectstatic --noinput
 
-
-# Run entrypoint script on container start
-ENTRYPOINT ["/entrypoint.sh"]
+# Start Nginx and Gunicorn
+CMD service nginx start && gunicorn atlasbackend.wsgi:application --bind 0.0.0.0:8000

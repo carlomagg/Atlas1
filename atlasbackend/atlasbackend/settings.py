@@ -106,7 +106,7 @@ SIMPLE_JWT = {
 }
 
 # CORS settings
-CORS_ALLOW_ALL_ORIGINS = env.bool('CORS_ALLOW_ALL_ORIGINS', default=False)
+CORS_ALLOW_ALL_ORIGINS = True  # Temporarily set to True for development
 CORS_ALLOWED_ORIGINS = [
     'http://localhost:3000',  # React default port
     'http://localhost:8000',  # Django default port
@@ -121,7 +121,7 @@ CORS_ALLOWED_ORIGINS = [
 ]
 
 # If you need to support cookies and credentials
-CORS_ALLOW_CREDENTIALS = env.bool('CORS_ALLOW_CREDENTIALS', default=True)
+CORS_ALLOW_CREDENTIALS = True
 
 # Specify which HTTP methods are allowed for CORS
 CORS_ALLOW_METHODS = [
@@ -238,17 +238,21 @@ STATICFILES_DIRS = [
     os.path.join(BASE_DIR, 'static'),
 ]
 
+# File Upload Settings
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10485760  # 10MB
+FILE_UPLOAD_MAX_MEMORY_SIZE = 10485760  # 10MB
+CLOUDINARY_STORAGE = {
+    'CLOUD_NAME': env('CLOUDINARY_CLOUD_NAME', default=''),
+    'API_KEY': env('CLOUDINARY_API_KEY', default=''),
+    'API_SECRET': env('CLOUDINARY_API_SECRET', default=''),
+    'MAX_FILE_SIZE': 10485760,  # 10MB for Cloudinary uploads
+}
+
 # Media files
 MEDIA_URL = '/media/'
 MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
 # Cloudinary settings
-CLOUDINARY_STORAGE = {
-    'CLOUD_NAME': env('CLOUDINARY_CLOUD_NAME', default=''),
-    'API_KEY': env('CLOUDINARY_API_KEY', default=''),
-    'API_SECRET': env('CLOUDINARY_API_SECRET', default=''),
-}
-
 # Initialize Cloudinary
 cloudinary.config(
     cloud_name=env('CLOUDINARY_CLOUD_NAME'),
