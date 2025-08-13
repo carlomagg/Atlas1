@@ -16,14 +16,22 @@ from .models import (
 )
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from companies.serializers import CompanySerializer
 
 User = get_user_model()
 
 class UserBasicSerializer(serializers.ModelSerializer):
     """Basic user info for product listings"""
+    company = CompanySerializer(read_only=True)
+    
     class Meta:
         model = User
-        fields = ['id', 'email', 'full_name', 'company_name', 'atlas_id', 'profile_image']
+        fields = [
+            'id', 'email', 'full_name', 'company_name', 'atlas_id', 'profile_image',
+            'phone_number', 'business_type', 'member_status', 'country', 'state',
+            'website', 'business_verification_status', 'business_verified_at',
+            'company'  # Including the full company profile
+        ]
 
 
 class CategoryGroupListSerializer(serializers.ModelSerializer):
