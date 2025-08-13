@@ -38,8 +38,8 @@ urlpatterns = [
         'delete': 'destroy'
     }), name='product-detail-by-id'),
     
-    # Create product endpoint
-    path('', views.ProductViewSet.as_view({'post': 'create'}), name='product-create'),
+    # List and Create product endpoints
+    path('', views.ProductViewSet.as_view({'get': 'list', 'post': 'create'}), name='product-list-create'),
     
     # Direct access to nested resources
     path('<int:product_pk>/reviews/', views.ProductReviewViewSet.as_view({'get': 'list', 'post': 'create'}), name='product-reviews-list'),
