@@ -10,6 +10,7 @@ from .models import (
     ProductReview,
     ProductSpecification,
     ProductMedia,
+    ContactSellerRequest,
     ProductRequest,
     ProductRequestReply
 )
@@ -464,3 +465,13 @@ class ProductRequestReplyAdmin(admin.ModelAdmin):
     list_filter = ['created_at', 'sender']
     search_fields = ['message', 'sender__email', 'product_request__product_name']
     readonly_fields = ['created_at']
+
+
+@admin.register(ContactSellerRequest)
+class ContactSellerRequestAdmin(admin.ModelAdmin):
+    list_display = ['product', 'sender', 'quantity', 'unit_type', 'custom_unit', 'created_at']
+    list_filter = ['unit_type', 'created_at', 'product__category']
+    search_fields = ['product__title', 'sender__email', 'sender__full_name', 'sourcing_details']
+    readonly_fields = ['created_at']
+    date_hierarchy = 'created_at'
+    raw_id_fields = ['product', 'sender']

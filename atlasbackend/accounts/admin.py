@@ -304,7 +304,7 @@ class AgentApplicationAdmin(admin.ModelAdmin):
 
     fieldsets = (
         ('Application Information', {
-            'fields': ('user', 'first_name', 'last_name', 'phone_number', 'email', 'address')
+            'fields': ('user', 'first_name', 'last_name', 'phone_number', 'email', 'address', 'referral_code_used')
         }),
         ('Bank Information', {
             'fields': ('bank_name', 'account_number')
@@ -347,11 +347,19 @@ class BusinessVerificationAdmin(admin.ModelAdmin):
         }),
     )
 
+from companies.models import Company
+
+class CompanyInline(admin.StackedInline):
+    model = Company
+    can_delete = False
+    verbose_name_plural = 'Company Information'
+    extra = 0
+
 class CustomUserAdmin(BaseUserAdmin):
     form = UserChangeForm
     add_form = UserCreationForm
 
-    list_display = ('email', 'atlas_id', 'full_name', 'is_admin', 'is_agent', 'is_agent_active', 
+    list_display = ('email', 'atlas_id', 'full_name', 'referral_code', 'is_admin', 'is_agent', 'is_agent_active', 
                    'referral_link_status', 'total_earnings', 'is_active', 'is_staff')
     list_filter = ('is_admin', 'is_agent', 'is_agent_active', 'referral_link_active', 'country', 
                   'is_active', 'is_staff')
@@ -397,7 +405,7 @@ class CustomUserAdmin(BaseUserAdmin):
     )
 
     readonly_fields = ('atlas_id', 'referral_code', 'total_earnings', 'referred_users_count')
-    inlines = [ReferralInline, AgentApplicationInline, BusinessVerificationInline]
+    inlines = [CompanyInline, ReferralInline, AgentApplicationInline, BusinessVerificationInline]
 
     def referral_link_status(self, obj):
         if not obj.is_agent:

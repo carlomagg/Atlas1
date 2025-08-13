@@ -80,6 +80,8 @@ class User(AbstractUser):
         ('EXPIRED', 'Expired')
     ], default='UNPAID')
     total_referral_earnings = models.DecimalField(max_digits=10, decimal_places=2, default=0, help_text='Total earnings from referrals')
+    # Optional: store the referral code used when this user registered
+    referred_by_code = models.CharField(max_length=20, null=True, blank=True, help_text='Referral code used to create this user')
     
     # Business verification fields
     business_verification_status = models.CharField(
@@ -138,6 +140,8 @@ class AgentApplication(models.Model):
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='PENDING')
     submitted_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    # Optional: store referral code provided with this agent application
+    referral_code_used = models.CharField(max_length=20, null=True, blank=True)
     
     processed_at = models.DateTimeField(null=True, blank=True)
     processed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='processed_applications')

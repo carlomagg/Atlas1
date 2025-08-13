@@ -10,6 +10,7 @@ from .utils import generate_unique_atlas_id
 import phonenumbers
 from django.db import models
 from django.utils import timezone
+from companies.serializers import CompanySerializer
 
 User = get_user_model()
 
@@ -32,11 +33,12 @@ class CompleteRegistrationSerializer(CountryFieldMixin, serializers.ModelSeriali
     confirm_password = serializers.CharField(write_only=True, required=True)
     phone_number = PhoneNumberField()
     email = serializers.EmailField(read_only=True)  # Email will be taken from verified PreRegistration
+    referral_code = serializers.CharField(required=False, write_only=True)
 
     class Meta:
         model = User
         fields = ('email', 'password', 'confirm_password', 'title', 'full_name', 
-                 'company_name', 'country', 'phone_number', 'business_type')
+                 'company_name', 'country', 'phone_number', 'business_type', 'referral_code')
         extra_kwargs = {
             'title': {'required': True},
             'full_name': {'required': True},
@@ -50,37 +52,14 @@ class CompleteRegistrationSerializer(CountryFieldMixin, serializers.ModelSeriali
             raise serializers.ValidationError({
                 "password": "The passwords you entered don't match. Please try again."
             })
-        
-        # Validate that phone number country code matches the selected country 
-        try:
-            phone_number = attrs.get('phone_number')
-            country = attrs.get('country')
-            
-            if phone_number and country:
-                # Convert the selected country to its two-letter code
-                selected_country = str(country)
-                
-                # Get phone number region
-                phone_obj = phonenumbers.parse(str(phone_number))
-                phone_country = phonenumbers.region_code_for_number(phone_obj)
-                
-                if phone_country and phone_country != selected_country:
-                    raise serializers.ValidationError({
-                        "phone_number": f"The phone number's country code ({phone_country}) doesn't match your selected country ({selected_country}). Please use a phone number from your selected country."
-                    })
-        except phonenumbers.NumberParseException:
-            raise serializers.ValidationError({
-                "phone_number": "Please enter a valid phone number with country code (e.g., +1234567890)."
-            })
-        except Exception as e:
-            raise serializers.ValidationError({
-                "phone_number": "Please enter a valid phone number for your selected country."
-            })
-        
+
+        # Relax phone validation: accept numbers with or without country code
+        # Parsing and normalization will be handled by PhoneNumberField using default region settings
         return attrs
 
     def create(self, validated_data):
         validated_data.pop('confirm_password')
+        referral_code = validated_data.pop('referral_code', None)
         
         # Generate a unique Atlas ID
         atlas_id = generate_unique_atlas_id(User)
@@ -92,6 +71,32 @@ class CompleteRegistrationSerializer(CountryFieldMixin, serializers.ModelSeriali
             atlas_id=atlas_id,  # Add the Atlas ID
             **validated_data
         )
+        
+        # Optionally link to referring agent by code
+        if referral_code:
+            try:
+                referring_agent = User.objects.get(
+                    referral_code=referral_code,
+                    is_agent=True,
+                    is_agent_active=True,
+                    referral_link_active=True,
+                    referral_link_payment_status='PAID'
+                )
+                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
+                    raise serializers.ValidationError({"referral_code": "This referral code has expired"})
+                user.agent_referred_by = referring_agent
+                user.referred_by_code = referral_code
+                user.save()
+                ReferralEarning.objects.create(
+                    agent=referring_agent,
+                    referred_user=user,
+                    earning_type='SIGNUP',
+                    amount=1000,
+                    description=f"Signup bonus for referring user {user.email}"
+                )
+            except User.DoesNotExist:
+                raise serializers.ValidationError({"referral_code": "Invalid or inactive referral code"})
+        
         return user
 
 class LoginSerializer(serializers.Serializer):
@@ -140,6 +145,7 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
     """
     phone_number = PhoneNumberField()
     profile_image_url = serializers.SerializerMethodField(read_only=True)
+    company = CompanySerializer(read_only=True)
     
     class Meta:
         model = User
@@ -148,36 +154,15 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
                   'is_active', 'date_joined', 'last_login', 'is_agent', 'is_agent_active',
                   'agent_approved_at', 'business_verification_status', 'business_verified_at',
                   'profile_image', 'profile_image_url', 'website', 'member_status', 'backup_email', 
-                  'alternative_email', 'department', 'social_media_contact', 'position')
+                  'alternative_email', 'department', 'social_media_contact', 'position', 'company')
         read_only_fields = ('id', 'email', 'atlas_id', 'date_joined', 'last_login',
                            'is_agent', 'is_agent_active', 'agent_approved_at',
                            'business_verification_status', 'business_verified_at',
-                           'profile_image_url')
+                           'profile_image_url', 'company')
     
     def validate(self, attrs):
-        # Validate that phone number country code matches the selected country
-        try:
-            phone_number = attrs.get('phone_number')
-            country = attrs.get('country')
-            
-            if phone_number and country:
-                # Convert the selected country to its two-letter code
-                selected_country = str(country)
-                
-                # Get phone number region
-                phone_obj = phonenumbers.parse(str(phone_number))
-                phone_country = phonenumbers.region_code_for_number(phone_obj)
-                
-                if phone_country and phone_country != selected_country:
-                    raise serializers.ValidationError({
-                        "phone_number": f"Phone number's country code must match the selected country. Expected {selected_country}, got {phone_country}."
-                    })
-        except Exception as e:
-            # If there's any error in validation, log it but don't block the update
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.warning(f"Phone number validation error: {e}")
-        
+        # Relax phone validation; accept numbers with or without country code.
+        # The phone number field will handle normalization.
         return attrs
         
     def update(self, instance, validated_data):
@@ -208,13 +193,14 @@ class PublicUserSerializer(CountryFieldMixin, serializers.ModelSerializer):
     phone_number = PhoneNumberField(read_only=True)
     email = serializers.EmailField(read_only=True)
     address = serializers.SerializerMethodField(read_only=True)
+    company = CompanySerializer(read_only=True)
     
     class Meta:
         model = User
         fields = ('id', 'atlas_id', 'full_name', 'company_name', 'country', 
                  'business_type', 'is_agent', 'is_agent_active', 
                  'business_verification_status', 'profile_image_url',
-                 'phone_number', 'email', 'address', 'website')
+                 'phone_number', 'email', 'address', 'website', 'company')
         read_only_fields = fields  # All fields are read-only for public access
     
     def get_profile_image_url(self, obj):
@@ -271,6 +257,7 @@ class AgentApplicationSerializer(serializers.ModelSerializer):
     Serializer for creating and updating agent applications
     """
     id_document = serializers.FileField(required=False)
+    referral_code = serializers.CharField(required=False, write_only=True)
     
     class Meta:
         model = AgentApplication
@@ -278,20 +265,61 @@ class AgentApplicationSerializer(serializers.ModelSerializer):
             'id', 'first_name', 'last_name', 'phone_number', 'email', 
             'address', 'bank_name', 'account_number', 'id_type', 
             'id_number', 'id_document', 'status', 'submitted_at', 
-            'updated_at', 'rejection_reason'
+            'updated_at', 'rejection_reason', 'referral_code'
         ]
         read_only_fields = ['id', 'status', 'submitted_at', 'updated_at', 'rejection_reason']
     
+    def validate_referral_code(self, value):
+        if value:
+            try:
+                referring_agent = User.objects.get(
+                    referral_code=value,
+                    is_agent=True,
+                    is_agent_active=True,
+                    referral_link_active=True,
+                    referral_link_payment_status='PAID'
+                )
+                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
+                    raise serializers.ValidationError("This referral code has expired")
+                return value
+            except User.DoesNotExist:
+                raise serializers.ValidationError("Invalid or inactive referral code")
+        return value
+    
     def create(self, validated_data):
-        # Get the user submitting the application
         user = self.context['request'].user
+        referral_code = validated_data.pop('referral_code', None)
         
-        # Set the user and created_by fields
         validated_data['user'] = user
         validated_data['created_by'] = user
         
-        # Create the application
         application = AgentApplication.objects.create(**validated_data)
+        
+        # Optionally link the current user to the referring agent
+        if referral_code and not user.agent_referred_by:
+            try:
+                referring_agent = User.objects.get(
+                    referral_code=referral_code,
+                    is_agent=True,
+                    is_agent_active=True,
+                    referral_link_active=True,
+                    referral_link_payment_status='PAID'
+                )
+                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
+                    raise serializers.ValidationError({"referral_code": "This referral code has expired"})
+                user.agent_referred_by = referring_agent
+                user.referred_by_code = referral_code
+                user.save()
+                ReferralEarning.objects.create(
+                    agent=referring_agent,
+                    referred_user=user,
+                    earning_type='SIGNUP',
+                    amount=1000,
+                    description=f"Signup bonus for referring user {user.email}"
+                )
+            except User.DoesNotExist:
+                raise serializers.ValidationError({"referral_code": "Invalid or inactive referral code"})
+        
         return application
 
 class AdminAgentApplicationSerializer(serializers.ModelSerializer):
@@ -311,6 +339,7 @@ class AdminAgentApplicationSerializer(serializers.ModelSerializer):
     company_name = serializers.CharField(write_only=True, required=False)
     country = CountryField(write_only=True, required=False, allow_blank=True)
     business_type = serializers.ChoiceField(choices=User.BUSINESS_TYPES, write_only=True, required=False)
+    referral_code = serializers.CharField(write_only=True, required=False)
     
     class Meta:
         model = AgentApplication
@@ -322,7 +351,7 @@ class AdminAgentApplicationSerializer(serializers.ModelSerializer):
             'updated_at', 'rejection_reason',
             # New user registration fields
             'password', 'full_name', 'title', 'company_name',
-            'country', 'business_type'
+            'country', 'business_type', 'referral_code'
         ]
         read_only_fields = ['id', 'status', 'submitted_at', 'updated_at', 'rejection_reason']
     
@@ -354,12 +383,11 @@ class AdminAgentApplicationSerializer(serializers.ModelSerializer):
         return value
     
     def create(self, validated_data):
-        # Get the admin/agent creating the application
         creator = self.context['request'].user
+        referral_code = validated_data.pop('referral_code', None)
         
-        # Handle user creation if user_id is not provided
         if 'user_id' not in validated_data:
-            # Extract user creation fields
+            email_value = validated_data.get('email')
             user_fields = {
                 'email': validated_data.pop('email'),
                 'password': validated_data.pop('password'),
@@ -368,39 +396,54 @@ class AdminAgentApplicationSerializer(serializers.ModelSerializer):
                 'company_name': validated_data.pop('company_name'),
                 'country': validated_data.pop('country'),
                 'business_type': validated_data.pop('business_type'),
-                'username': validated_data.pop('email')  # Use email as username
+                'username': email_value
             }
-            
-            # Create the user
             user = User.objects.create_user(**user_fields)
             
-            # Set the referring agent
             if creator.is_agent and creator.is_agent_active:
                 user.agent_referred_by = creator
                 user.save()
-                
-                # Create signup bonus earning for the agent
                 ReferralEarning.objects.create(
                     agent=creator,
                     referred_user=user,
                     earning_type='SIGNUP',
-                    amount=1000,  # Adjust the signup bonus amount as needed
+                    amount=1000,
                     description=f"Signup bonus for registering user {user.email}"
                 )
         else:
             user = User.objects.get(id=validated_data.pop('user_id'))
         
-        # Create the application
+        if referral_code and not user.agent_referred_by:
+            try:
+                referring_agent = User.objects.get(
+                    referral_code=referral_code,
+                    is_agent=True,
+                    is_agent_active=True,
+                    referral_link_active=True,
+                    referral_link_payment_status='PAID'
+                )
+                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
+                    raise serializers.ValidationError({"referral_code": "This referral code has expired"})
+                user.agent_referred_by = referring_agent
+                user.referred_by_code = referral_code
+                user.save()
+                ReferralEarning.objects.create(
+                    agent=referring_agent,
+                    referred_user=user,
+                    earning_type='SIGNUP',
+                    amount=1000,
+                    description=f"Signup bonus for referring user {user.email}"
+                )
+            except User.DoesNotExist:
+                raise serializers.ValidationError({"referral_code": "Invalid or inactive referral code"})
+        
         validated_data['user'] = user
         validated_data['created_by'] = creator
         
-        # If created by admin, automatically approve
         if creator.is_admin:
             validated_data['status'] = 'APPROVED'
             validated_data['processed_at'] = timezone.now()
             validated_data['processed_by'] = creator
-            
-            # Update user agent status
             user.is_agent = True
             user.is_agent_active = True
             user.agent_approved_at = timezone.now()
@@ -978,12 +1021,13 @@ class BusinessVerificationResponseSerializer(serializers.ModelSerializer):
 class UserRegistrationSerializer(serializers.ModelSerializer):
     confirm_password = serializers.CharField(write_only=True, required=True)
     phone_number = PhoneNumberField(required=True)
+    referral_code = serializers.CharField(required=False, write_only=True)
     
     class Meta:
         model = User
         fields = [
             'email', 'username', 'password', 'confirm_password', 'full_name',
-            'title', 'company_name', 'country', 'phone_number', 'business_type'
+            'title', 'company_name', 'country', 'phone_number', 'business_type', 'referral_code'
         ]
         extra_kwargs = {
             'password': {
@@ -1039,37 +1083,14 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({
                 "password": "The passwords you entered don't match. Please try again."
             })
-        
-        # Validate that phone number country code matches the selected country 
-        try:
-            phone_number = attrs.get('phone_number')
-            country = attrs.get('country')
-            
-            if phone_number and country:
-                # Convert the selected country to its two-letter code
-                selected_country = str(country)
-                
-                # Get phone number region
-                phone_obj = phonenumbers.parse(str(phone_number))
-                phone_country = phonenumbers.region_code_for_number(phone_obj)
-                
-                if phone_country and phone_country != selected_country:
-                    raise serializers.ValidationError({
-                        "phone_number": f"The phone number's country code ({phone_country}) doesn't match your selected country ({selected_country}). Please use a phone number from your selected country."
-                    })
-        except phonenumbers.NumberParseException:
-            raise serializers.ValidationError({
-                "phone_number": "Please enter a valid phone number with country code (e.g., +1234567890)."
-            })
-        except Exception as e:
-            raise serializers.ValidationError({
-                "phone_number": "Please enter a valid phone number for your selected country."
-            })
-        
+
+        # Relax phone validation: accept numbers with or without country code
+        # Parsing and normalization will be handled by PhoneNumberField using default region settings
         return attrs
 
     def create(self, validated_data):
         validated_data.pop('confirm_password')
+        referral_code = validated_data.pop('referral_code', None)
         
         # Generate a unique Atlas ID
         atlas_id = generate_unique_atlas_id(User)
@@ -1081,6 +1102,32 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
             atlas_id=atlas_id,  # Add the Atlas ID
             **validated_data
         )
+        
+        # Optionally link to referring agent by code
+        if referral_code:
+            try:
+                referring_agent = User.objects.get(
+                    referral_code=referral_code,
+                    is_agent=True,
+                    is_agent_active=True,
+                    referral_link_active=True,
+                    referral_link_payment_status='PAID'
+                )
+                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
+                    raise serializers.ValidationError({"referral_code": "This referral code has expired"})
+                user.agent_referred_by = referring_agent
+                user.referred_by_code = referral_code
+                user.save()
+                ReferralEarning.objects.create(
+                    agent=referring_agent,
+                    referred_user=user,
+                    earning_type='SIGNUP',
+                    amount=1000,
+                    description=f"Signup bonus for referring user {user.email}"
+                )
+            except User.DoesNotExist:
+                raise serializers.ValidationError({"referral_code": "Invalid or inactive referral code"})
+        
         return user
 
 class ReferralEarningSerializer(serializers.ModelSerializer):

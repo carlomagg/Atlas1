@@ -161,6 +161,7 @@ class AdminUserCreateSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         if attrs['password'] != attrs['confirm_password']:
             raise serializers.ValidationError({"password": "Password fields didn't match."})
+        # Relax phone validation; rely on model/field normalization
         return attrs
     
     @transaction.atomic

@@ -33,6 +33,7 @@ urlpatterns = [
     path('api/locations/', include('locations.urls')),
     path('api/messages/', include('messaging.urls')),
     path('api/transactions/', include('transactions.urls')),
+    path('api/companies/', include('companies.urls')),
 ]
 
 # Serve media files in development mode

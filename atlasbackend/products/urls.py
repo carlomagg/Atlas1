@@ -10,6 +10,7 @@ router.register(r'categories', views.CategoryViewSet)
 router.register(r'products', views.ProductViewSet, basename='products')
 router.register(r'media', views.ProductMediaViewSet, basename='global-product-media')
 router.register(r'product-requests', ProductRequestViewSet, basename='product-requests')
+router.register(r'contact-requests', views.ContactSellerRequestViewSet, basename='contact-requests')
 
 # Nested routes for product resources
 products_router = NestedDefaultRouter(router, r'products', lookup='product')

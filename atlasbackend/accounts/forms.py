@@ -10,7 +10,7 @@ class UserCreationForm(forms.ModelForm):
 
     class Meta:
         model = User
-        fields = ('email', 'full_name', 'phone_number', 'country', 'is_agent')
+        fields = ('email', 'full_name', 'phone_number', 'country', 'is_agent', 'referral_code')
 
     def clean_password2(self):
         # Check that the two password entries match
@@ -24,6 +24,9 @@ class UserCreationForm(forms.ModelForm):
         # Save the provided password in hashed format
         user = super().save(commit=False)
         user.set_password(self.cleaned_data["password1"])
+        # Optionally set referral code when creating from admin
+        if 'referral_code' in self.cleaned_data and self.cleaned_data.get('referral_code'):
+            user.referral_code = self.cleaned_data.get('referral_code')
         if commit:
             user.save()
         return user
@@ -44,6 +47,7 @@ class UserChangeForm(forms.ModelForm):
         fields = (
             'email', 'password', 'full_name', 'phone_number', 'country',
             'is_active', 'is_staff', 'is_superuser', 'is_agent', 'is_agent_active',
+            'referral_code',
             'referral_link_active', 'referral_link_expires_at', 'referral_link_payment_status',
             'groups', 'user_permissions'
         )

@@ -65,7 +65,12 @@ INSTALLED_APPS = [
     'locations',
     'messaging',
     'transactions',
+    'companies',
 ]
+
+# Phone number parsing defaults
+# Allows entering numbers without country code; parsed using this default region
+PHONENUMBER_DEFAULT_REGION = env('PHONENUMBER_DEFAULT_REGION', default='NG')
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
