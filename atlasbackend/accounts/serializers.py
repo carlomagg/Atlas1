@@ -166,7 +166,8 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
         return attrs
         
     def update(self, instance, validated_data):
-        # Update and return the instance
+        # Update and return the instance, including profile fields
+        # Core profile fields
         instance.title = validated_data.get('title', instance.title)
         instance.full_name = validated_data.get('full_name', instance.full_name)
         instance.company_name = validated_data.get('company_name', instance.company_name)
@@ -175,6 +176,23 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
         instance.business_type = validated_data.get('business_type', instance.business_type)
         instance.is_email_verified = validated_data.get('is_email_verified', instance.is_email_verified)
         instance.is_active = validated_data.get('is_active', instance.is_active)
+
+        # Extended profile fields (used by UpdateUserSerializer)
+        if 'profile_image' in validated_data:
+            instance.profile_image = validated_data.get('profile_image')
+        if 'website' in validated_data:
+            instance.website = validated_data.get('website')
+        if 'backup_email' in validated_data:
+            instance.backup_email = validated_data.get('backup_email')
+        if 'alternative_email' in validated_data:
+            instance.alternative_email = validated_data.get('alternative_email')
+        if 'department' in validated_data:
+            instance.department = validated_data.get('department')
+        if 'social_media_contact' in validated_data:
+            instance.social_media_contact = validated_data.get('social_media_contact')
+        if 'position' in validated_data:
+            instance.position = validated_data.get('position')
+
         instance.save()
         return instance 
 

@@ -369,7 +369,7 @@ class CustomUserAdmin(BaseUserAdmin):
 
     fieldsets = (
         ('User Information', {
-            'fields': ('email', 'password', 'atlas_id', 'full_name', 'phone_number', 'country')
+            'fields': ('email', 'password', 'atlas_id', 'full_name', 'phone_number', 'country', 'profile_image')
         }),
         ('Admin Status', {
             'fields': ('is_admin',),
@@ -400,7 +400,7 @@ class CustomUserAdmin(BaseUserAdmin):
     add_fieldsets = (
         (None, {
             'classes': ('wide',),
-            'fields': ('email', 'full_name', 'password1', 'password2', 'is_agent', 'country'),
+            'fields': ('email', 'full_name', 'password1', 'password2', 'is_agent', 'country', 'profile_image'),
         }),
     )
 

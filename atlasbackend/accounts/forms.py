@@ -10,7 +10,7 @@ class UserCreationForm(forms.ModelForm):
 
     class Meta:
         model = User
-        fields = ('email', 'full_name', 'phone_number', 'country', 'is_agent', 'referral_code')
+        fields = ('email', 'full_name', 'phone_number', 'country', 'is_agent', 'referral_code', 'profile_image')
 
     def clean_password2(self):
         # Check that the two password entries match
@@ -45,7 +45,7 @@ class UserChangeForm(forms.ModelForm):
     class Meta:
         model = User
         fields = (
-            'email', 'password', 'full_name', 'phone_number', 'country',
+            'email', 'password', 'full_name', 'phone_number', 'country', 'profile_image',
             'is_active', 'is_staff', 'is_superuser', 'is_agent', 'is_agent_active',
             'referral_code',
             'referral_link_active', 'referral_link_expires_at', 'referral_link_payment_status',
@@ -56,4 +56,4 @@ class UserChangeForm(forms.ModelForm):
         # Regardless of what the user provides, return the initial value.
         # This is done here, rather than on the field, because the
         # field does not have access to the initial value
-        return self.initial.get('password', '') 
+        return self.initial.get('password', '')

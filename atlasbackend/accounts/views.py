@@ -535,6 +535,7 @@ class UserDetailView(generics.RetrieveUpdateAPIView):
     """
     serializer_class = UserSerializer
     permission_classes = [IsAuthenticated, IsUserOrReadOnly]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
     
     def get_object(self):
         """
