@@ -155,7 +155,7 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
                   'agent_approved_at', 'business_verification_status', 'business_verified_at',
                   'profile_image', 'profile_image_url', 'website', 'member_status', 'backup_email', 
                   'alternative_email', 'department', 'social_media_contact', 'position', 'company')
-        read_only_fields = ('id', 'email', 'atlas_id', 'date_joined', 'last_login',
+        read_only_fields = ('id', 'email', 'atlas_id', 'date_joined', 'last_login', 'is_active',
                            'is_agent', 'is_agent_active', 'agent_approved_at',
                            'business_verification_status', 'business_verified_at',
                            'profile_image_url', 'company')
@@ -175,7 +175,7 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
         instance.phone_number = validated_data.get('phone_number', instance.phone_number)
         instance.business_type = validated_data.get('business_type', instance.business_type)
         instance.is_email_verified = validated_data.get('is_email_verified', instance.is_email_verified)
-        instance.is_active = validated_data.get('is_active', instance.is_active)
+        # Do not modify is_active from user profile updates
 
         # Extended profile fields (used by UpdateUserSerializer)
         if 'profile_image' in validated_data:
@@ -619,6 +619,15 @@ class BusinessOwnerSerializer(serializers.ModelSerializer):
     lastname = serializers.CharField(write_only=True, required=False)
     first_name = serializers.CharField(write_only=True, required=False)
     last_name = serializers.CharField(write_only=True, required=False)
+    relationship_to_company = serializers.ChoiceField(choices=[
+        ('FOUNDER', 'Founder'),
+        ('CO_FOUNDER', 'Co-Founder'),
+        ('EXECUTIVE', 'Executive'),
+        ('SENIOR_LEADERSHIP', 'Senior Leadership'),
+        ('OTHERS', 'Others'),
+    ], error_messages={
+        'invalid_choice': 'Invalid relationship_to_company. Allowed: FOUNDER | CO_FOUNDER | EXECUTIVE | SENIOR_LEADERSHIP | OTHERS.'
+    })
     
     class Meta:
         model = BusinessOwner
@@ -680,14 +689,38 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
         ('Arts & Crafts', 'Arts & Crafts'),
         ('Jewelry & Accessories', 'Jewelry & Accessories'),
         ('Others', 'Others')
-    ])
+    ], error_messages={
+        'invalid_choice': 'Invalid industry. Allowed: Electronics and Gadget | Home & Living | Fashion Apparel | Computer Product | Construction & Decoration | Lights & Lightening | Arts & Crafts | Jewelry & Accessories | Others.'
+    })
+    # Explicit choices for incorporation_type to surface clearer errors
+    incorporation_type = serializers.ChoiceField(choices=[
+        ('SOLE_PROPRIETORSHIP', 'Sole Proprietorship'),
+        ('PRIVATE_LIMITED_COMPANY', 'Private Limited Company'),
+        ('PUBLIC_LIMITED_COMPANY', 'Public Limited Company'),
+        ('PUBLIC_COMPANY_LIMITED_BY_GUARANTEE', 'Public Company Limited by Guarantee'),
+        ('PRIVATE_UNLIMITED_COMPANY', 'Private Unlimited Company'),
+    ], error_messages={
+        'invalid_choice': 'Invalid incorporation_type. Allowed: SOLE_PROPRIETORSHIP | PRIVATE_LIMITED_COMPANY | PUBLIC_LIMITED_COMPANY | PUBLIC_COMPANY_LIMITED_BY_GUARANTEE | PRIVATE_UNLIMITED_COMPANY.'
+    })
     
     # Define choices for applicant ownership dropdown
     are_you_an_owner_of_this_business = serializers.ChoiceField(choices=[
         ('OWN_25_OR_MORE', 'Yes, I own 25% or more'),
         ('OWN_LESS_THAN_25', 'Yes, I own less than 25%'),
         ('NOT_OWNER', 'No, I am not the owner'),
-    ])
+    ], error_messages={
+        'invalid_choice': 'Invalid are_you_an_owner_of_this_business. Allowed: OWN_25_OR_MORE | OWN_LESS_THAN_25 | NOT_OWNER.'
+    })
+    # Explicit choices for relationship_to_company for clearer error messages
+    relationship_to_company = serializers.ChoiceField(choices=[
+        ('FOUNDER', 'Founder'),
+        ('CO_FOUNDER', 'Co-Founder'),
+        ('EXECUTIVE', 'Executive'),
+        ('SENIOR_LEADERSHIP', 'Senior Leadership'),
+        ('OTHERS', 'Others'),
+    ], error_messages={
+        'invalid_choice': 'Invalid relationship_to_company. Allowed: FOUNDER | CO_FOUNDER | EXECUTIVE | SENIOR_LEADERSHIP | OTHERS.'
+    })
     
     class Meta:
         model = BusinessVerification

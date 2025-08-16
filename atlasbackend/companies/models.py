@@ -40,7 +40,7 @@ class CompanyCertificate(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='certificates')
     file = CloudinaryField('certificate', folder='companies/certificates/', resource_type='raw')
     title = models.CharField(max_length=255, blank=True, null=True)
-    uploaded_at = models.DateTimeField(auto_now_add=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
 
     def __str__(self) -> str:
         return self.title or f"Certificate {self.id}"
@@ -50,7 +50,7 @@ class CompanyBlogAward(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='blog_awards')
     file = CloudinaryField('blog_award', folder='companies/blog_awards/', resource_type='raw')
     title = models.CharField(max_length=255, blank=True, null=True)
-    uploaded_at = models.DateTimeField(auto_now_add=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
 
     def __str__(self) -> str:
         return self.title or f"Blog/Award {self.id}"
@@ -58,9 +58,10 @@ class CompanyBlogAward(models.Model):
 
 class ProductionSite(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='production_sites')
-    name = models.CharField(max_length=255)
+    name = models.CharField(max_length=255, blank=True, null=True)
     description = models.TextField(blank=True, null=True)
-    file = CloudinaryField('production_site_file', folder='companies/production_sites/', resource_type='raw', blank=True, null=True)
+    file = CloudinaryField('production_site_file', folder='companies/production_sites/', resource_type='auto', blank=True, null=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
 
     def __str__(self) -> str:
         return self.name
@@ -68,9 +69,10 @@ class ProductionSite(models.Model):
 
 class StorageSite(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='storage_sites')
-    name = models.CharField(max_length=255)
+    name = models.CharField(max_length=255, blank=True, null=True)
     description = models.TextField(blank=True, null=True)
-    file = CloudinaryField('storage_site_file', folder='companies/storage_sites/', resource_type='raw', blank=True, null=True)
+    file = CloudinaryField('storage_site_file', folder='companies/storage_sites/', resource_type='auto', blank=True, null=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
 
     def __str__(self) -> str:
         return self.name
@@ -78,12 +80,13 @@ class StorageSite(models.Model):
 
 class Exhibition(models.Model):
     company = models.ForeignKey(Company, on_delete=models.CASCADE, related_name='exhibitions')
-    name = models.CharField(max_length=255)
+    name = models.CharField(max_length=255, blank=True, null=True)
     description = models.TextField(blank=True, null=True)
-    file = CloudinaryField('exhibition_file', folder='companies/exhibitions/', resource_type='raw', blank=True, null=True)
+    file = CloudinaryField('exhibition_file', folder='companies/exhibitions/', resource_type='auto', blank=True, null=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
 
     def __str__(self) -> str:
-        return self.name
+        return self.name or f"Exhibition {self.id}"
 
 
 

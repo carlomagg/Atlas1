@@ -23,6 +23,7 @@ from .serializers import (
     ForgotPasswordSerializer,
     ResetPasswordSerializer,
     UserSerializer,
+    UpdateUserSerializer,
     ChangePasswordSerializer,
     PreRegistrationSerializer,
     AgentApplicationSerializer,
@@ -530,17 +531,27 @@ class PublicUserSearchView(generics.ListAPIView):
 class UserDetailView(generics.RetrieveUpdateAPIView):
     """
     API endpoint for retrieving and updating a user's profile.
-    
+
     Users can only view and edit their own profile.
     """
-    serializer_class = UserSerializer
+    serializer_class = UpdateUserSerializer
     permission_classes = [IsAuthenticated, IsUserOrReadOnly]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
-    
+
+    def get_serializer_class(self):
+        """
+        Use a richer serializer on GET to return full profile info including
+        company, verification statuses, and membership without extra calls.
+        Keep UpdateUserSerializer for write operations.
+        """
+        if self.request.method in ["GET"]:
+            return UserSerializer
+        return super().get_serializer_class()
+
     def get_object(self):
         """
         Get the user object based on the user making the request.
-        
+
         For non-admin users, they can only access their own profile.
         """
         user = self.request.user
@@ -1004,28 +1015,42 @@ class BusinessVerificationSubmitView(generics.CreateAPIView):
     def perform_create(self, serializer):
         # Save the verification
         verification = serializer.save()
-        
         # Send notification email to admins about the new verification
         self.send_admin_notification(verification)
-    
+
     def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        self.perform_create(serializer)
-        headers = self.get_success_headers(serializer.data)
-        
-        response_data = {
-            'status': 'success',
-            'message': 'Business verification application submitted successfully. You will be notified once it is processed.',
-            'data': serializer.data
-        }
-        return Response(response_data, status=status.HTTP_201_CREATED, headers=headers)
-        
+        # Provide a graceful, consistent error structure on failure
+        try:
+            serializer = self.get_serializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            self.perform_create(serializer)
+            headers = self.get_success_headers(serializer.data)
+            
+            response_data = {
+                'status': 'success',
+                'message': 'Business verification application submitted successfully. You will be notified once it is processed.',
+                'data': serializer.data
+            }
+            return Response(response_data, status=status.HTTP_201_CREATED, headers=headers)
+        except Exception as exc:
+            from rest_framework.exceptions import ValidationError as DRFValidationError
+            if isinstance(exc, DRFValidationError):
+                return Response({
+                    'status': 'error',
+                    'message': 'Please correct the highlighted fields.',
+                    'errors': exc.detail
+                }, status=status.HTTP_400_BAD_REQUEST)
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.exception('Unexpected error during business verification submission')
+            return Response({
+                'status': 'error',
+                'message': 'An unexpected error occurred while submitting your business verification. Please try again.'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
     def send_admin_notification(self, verification):
         from django.conf import settings
         from django.core.mail import mail_admins
-        
-        # Prepare email content
         subject = f"New Business Verification: {verification.company_legal_name}"
         message = f"""
         A new business verification application has been submitted and requires your review:
@@ -1037,12 +1062,9 @@ class BusinessVerificationSubmitView(generics.CreateAPIView):
         
         Please log in to the admin portal to review and process this verification.
         """
-        
-        # Send email to admins
         try:
             mail_admins(subject, message, fail_silently=True)
         except Exception as e:
-            # Log the error, but don't block the verification submission
             import logging
             logger = logging.getLogger(__name__)
             logger.error(f"Failed to send admin notification for business verification: {e}")

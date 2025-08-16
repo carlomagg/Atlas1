@@ -31,6 +31,7 @@ class UserBasicSerializer(serializers.ModelSerializer):
             'id', 'email', 'full_name', 'company_name', 'atlas_id', 'profile_image',
             'phone_number', 'business_type', 'member_status', 'country_name', 'state',
             'website', 'business_verification_status', 'business_verified_at',
+            'is_agent', 'is_agent_active', 'agent_approved_at',
             'company'  # Including the full company profile
         ]
 

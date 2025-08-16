@@ -25,21 +25,29 @@ def format_validation_errors(data):
     
     if isinstance(data, dict):
         for field, error_detail in data.items():
-            if isinstance(error_detail, (list, dict)):
+            # Normalize common keys
+            normalized_field = 'non_field' if field in ('non_field_errors', 'detail', 'non_field') else field
+            if isinstance(error_detail, dict):
                 # Handle nested serializer errors
-                if isinstance(error_detail, dict):
-                    nested_errors = format_validation_errors(error_detail)
-                    errors.extend([{**err, "field": f"{field}.{err['field']}"} for err in nested_errors])
-                else:
-                    # Handle list of errors for a single field
-                    for error in error_detail:
-                        error_code = getattr(error, 'code', 'invalid')
-                        error_msg = str(error)
-                        errors.append({
-                            "field": field,
-                            "code": error_code,
-                            "message": error_msg
-                        })
+                nested_errors = format_validation_errors(error_detail)
+                errors.extend([{**err, "field": f"{normalized_field}.{err['field']}"} for err in nested_errors])
+            elif isinstance(error_detail, list):
+                # Handle list of errors for a single field
+                for error in error_detail:
+                    error_code = getattr(error, 'code', 'invalid')
+                    error_msg = str(error)
+                    errors.append({
+                        "field": normalized_field,
+                        "code": error_code,
+                        "message": error_msg
+                    })
+            else:
+                # Single string or value
+                errors.append({
+                    "field": normalized_field,
+                    "code": 'invalid',
+                    "message": str(error_detail)
+                })
     elif isinstance(data, list):
         # Handle non-field errors
         for error in data:
@@ -69,7 +77,48 @@ def custom_exception_handler(exc, context):
     elif isinstance(exc, AuthenticationFailed):
         exc = AuthenticationFailed()
     elif isinstance(exc, DjangoValidationError):
-        exc = ValidationError(detail=str(exc))
+        # Handle Django ValidationError directly to preserve codes
+        errors = []
+        status_code = status.HTTP_400_BAD_REQUEST
+
+        error_dict = getattr(exc, 'error_dict', None)
+        error_list = getattr(exc, 'error_list', None)
+
+        if error_dict:
+            for field, field_errors in error_dict.items():
+                normalized_field = 'non_field' if field in ('non_field_errors', 'detail', 'non_field') else field
+                for err in field_errors:
+                    code = getattr(err, 'code', 'invalid')
+                    msg_list = getattr(err, 'messages', [str(err)])
+                    for msg in msg_list:
+                        errors.append({
+                            'field': normalized_field,
+                            'code': code,
+                            'message': msg,
+                        })
+        elif error_list:
+            for err in error_list:
+                code = getattr(err, 'code', 'invalid')
+                msg_list = getattr(err, 'messages', [str(err)])
+                for msg in msg_list:
+                    errors.append({
+                        'field': 'non_field',
+                        'code': code,
+                        'message': msg,
+                    })
+        else:
+            # Fallback
+            errors.append({
+                'field': 'non_field',
+                'code': 'invalid',
+                'message': str(exc),
+            })
+
+        # Optional: upgrade certain application-level conflicts to 409
+        if any(e.get('code') in ('already_approved', 'already_pending') for e in errors):
+            status_code = status.HTTP_409_CONFLICT
+
+        return Response({'errors': errors}, status=status_code)
     elif isinstance(exc, IntegrityError):
         exc = CustomAPIException(detail="Database integrity error occurred", status_code=status.HTTP_400_BAD_REQUEST)
 

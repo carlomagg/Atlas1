@@ -162,9 +162,19 @@ class AgentApplication(models.Model):
         
         if existing_application:
             if existing_application.status == 'PENDING':
-                raise ValidationError('You already have a pending agent application.')
+                # Use a friendly message and a specific code; attach to non_field_errors
+                raise ValidationError({
+                    'non_field_errors': [
+                        ValidationError('You already have a pending agent application.', code='already_pending')
+                    ]
+                })
             else:
-                raise ValidationError('You are already an approved agent.')
+                # Use a friendly message and a specific code; attach to non_field_errors
+                raise ValidationError({
+                    'non_field_errors': [
+                        ValidationError('Your agent account is already approved.', code='already_approved')
+                    ]
+                })
     
     def save(self, *args, **kwargs):
         self.clean()
