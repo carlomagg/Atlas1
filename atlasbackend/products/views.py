@@ -3,7 +3,8 @@ from rest_framework.decorators import action, api_view, parser_classes, permissi
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, IsAdminUser, AllowAny
 from django.shortcuts import get_object_or_404
-from django.db.models import Q, F
+from django.db.models import Q, F, Value, IntegerField, OuterRef, Subquery, Case, When
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 import json
@@ -43,6 +44,7 @@ from .serializers import (
 )
 from django_filters.rest_framework import DjangoFilterBackend
 from messaging.models import Message
+from transactions.models import Subscription
 
 
 class IsOwnerOrAdmin(IsAuthenticated):
@@ -142,6 +144,8 @@ class CategoryGroupViewSet(viewsets.ModelViewSet):
         serializer = CategoryListSerializer(queryset, many=True)
         return Response(serializer.data)
 
+    
+
 
 class CategoryViewSet(viewsets.ModelViewSet):
     """
@@ -157,11 +161,15 @@ class CategoryViewSet(viewsets.ModelViewSet):
     
     def get_permissions(self):
         """
-        Only authenticated users can list and retrieve
+        Allow anonymous users to see category listings, but restrict details
         Any authenticated user can create
         Only the creator or admin can edit or delete
         """
-        if self.action in ['list', 'retrieve']:
+        if self.action in ['list', 'root_categories', 'by_group']:
+            # Guests can see category lists
+            self.permission_classes = [AllowAny]
+        elif self.action in ['retrieve', 'subcategories', 'ancestors']:
+            # Viewing a specific category or its tree requires auth
             self.permission_classes = [IsAuthenticated]
         elif self.action == 'create':
             self.permission_classes = [IsAuthenticated]
@@ -240,17 +248,109 @@ class ProductListView(generics.ListAPIView):
         """
         user = self.request.user
         
+        # Base visibility
         if user.is_admin:
-            # Admins can see all products
-            return Product.objects.all()
-        
-        # For non-admin users, show:
-        # 1. Their own products (regardless of status)
-        # 2. All approved products
-        return Product.objects.filter(
-            Q(seller=user) | Q(status='APPROVED')
+            base_qs = Product.objects.all()
+        else:
+            base_qs = Product.objects.filter(
+                Q(seller=user) | Q(status='APPROVED')
+            )
+
+        # Active subscription for the product's seller
+        active_sub_qs = Subscription.objects.filter(
+            user=OuterRef('seller'),
+            status='ACTIVE',
+            end_date__gt=timezone.now()
+        ).order_by('-end_date')
+
+        # Annotate seller's package name
+        qs = base_qs.annotate(
+            package_name=Subquery(active_sub_qs.values('package__name')[:1])
         )
 
+        # Map package name to boost priority
+        qs = qs.annotate(
+            seller_boost=Case(
+                When(package_name='Premium', then=Value(30)),
+                When(package_name='Platinum', then=Value(20)),
+                When(package_name='Gold', then=Value(10)),
+                default=Value(0),
+                output_field=IntegerField(),
+            )
+        ).order_by('-seller_boost', '-is_featured', '-created_at')
+
+        return qs
+
+
+class GlobalProductSearchView(generics.ListAPIView):
+    """
+    Public global search for products.
+
+    Supports query parameters:
+    - q: general text search across product title/keywords/description and company name
+    - product_name: filter by product title (icontains)
+    - company_name: filter by seller company name (icontains)
+    - atlas_id: filter by seller's atlas_id (iexact)
+
+    Only returns approved and active products. Results are ordered by seller subscription boost,
+    then featured, then newest.
+    """
+    serializer_class = ProductListSerializer
+    permission_classes = [AllowAny]
+    pagination_class = CustomPagination
+
+    def get_queryset(self):
+        # Base queryset: only approved and active products
+        base_qs = Product.objects.filter(status='APPROVED', is_active=True)
+
+        # Prepare subscription-based boost similar to other listing endpoints
+        active_sub_qs = Subscription.objects.filter(
+            user=OuterRef('seller'),
+            status='ACTIVE',
+            end_date__gt=timezone.now()
+        ).order_by('-end_date')
+
+        qs = base_qs.annotate(
+            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+        ).annotate(
+            seller_boost=Case(
+                When(package_name='Premium', then=Value(30)),
+                When(package_name='Platinum', then=Value(20)),
+                When(package_name='Gold', then=Value(10)),
+                default=Value(0),
+                output_field=IntegerField(),
+            )
+        ).order_by('-seller_boost', '-is_featured', '-created_at')
+
+        # Apply filters
+        params = self.request.query_params
+        q = params.get('q')
+        product_name = params.get('product_name')
+        company_name = params.get('company_name')
+        atlas_id = params.get('atlas_id')
+
+        if q:
+            qs = qs.filter(
+                Q(title__icontains=q) |
+                Q(keywords__icontains=q) |
+                Q(description__icontains=q) |
+                Q(seller__company_name__icontains=q) |
+                Q(seller__company__name__icontains=q)
+            )
+
+        if product_name:
+            qs = qs.filter(title__icontains=product_name)
+
+        if company_name:
+            qs = qs.filter(
+                Q(seller__company_name__icontains=company_name) |
+                Q(seller__company__name__icontains=company_name)
+            )
+
+        if atlas_id:
+            qs = qs.filter(seller__atlas_id__iexact=atlas_id)
+
+        return qs
 
 class ProductDetailView(generics.RetrieveAPIView):
     """
@@ -379,22 +479,41 @@ class ProductViewSet(viewsets.ModelViewSet):
     
     def get_queryset(self):
         """
-        Filter products based on user role:
-        - Admin users can see all products
-        - Regular users can see their own products (all statuses) and approved products
+        Global visibility + global boost ordering.
+        Admins see all. Others see own + approved.
+        Ordered by: -seller_boost (by subscription), -is_featured, -created_at
         """
         user = self.request.user
-        
+
+        # Base visibility
         if user.is_admin:
-            # Admins can see all products
-            return Product.objects.all()
-        
-        # For non-admin users, show:
-        # 1. Their own products (regardless of status)
-        # 2. All approved products
-        return Product.objects.filter(
-            Q(seller=user) | Q(status='APPROVED')
-        )
+            base_qs = Product.objects.all()
+        else:
+            base_qs = Product.objects.filter(
+                Q(seller=user) | Q(status='APPROVED')
+            )
+
+        # Active subscription for the product's seller
+        active_sub_qs = Subscription.objects.filter(
+            user=OuterRef('seller'),
+            status='ACTIVE',
+            end_date__gt=timezone.now()
+        ).order_by('-end_date')
+
+        # Annotate seller's package name and boost
+        qs = base_qs.annotate(
+            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+        ).annotate(
+            seller_boost=Case(
+                When(package_name='Premium', then=Value(30)),
+                When(package_name='Platinum', then=Value(20)),
+                When(package_name='Gold', then=Value(10)),
+                default=Value(0),
+                output_field=IntegerField(),
+            )
+        ).order_by('-seller_boost', '-is_featured', '-created_at')
+
+        return qs
     
     def retrieve(self, request, *args, **kwargs):
         """
@@ -464,6 +583,17 @@ class ProductViewSet(viewsets.ModelViewSet):
     def featured(self, request):
         """Return only featured products"""
         queryset = self.filter_queryset(self.get_queryset().filter(is_featured=True, is_active=True))
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = ProductListSerializer(queryset, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=['GET'])
+    def top_ranking(self, request):
+        """Globally top-ranked products by subscription boost, then featured, then newest."""
+        queryset = self.get_queryset()
         page = self.paginate_queryset(queryset)
         if page is not None:
             serializer = ProductListSerializer(page, many=True)
@@ -787,6 +917,76 @@ class RelatedProductViewSet(mixins.CreateModelMixin,
         product.related_products.remove(related_product)
         
         return Response({"detail": "Related product removed."}, status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['GET'])
+    def related(self, request, pk=None):
+        """
+        Return related product suggestions for a given product.
+
+        Ordering:
+        - Same seller first
+        - Then by seller subscription boost (Premium > Platinum > Gold > others)
+        - Then featured products
+        - Then newest
+
+        Only includes active and approved products, excluding the product itself.
+        """
+        # Fetch base product or 404
+        base_product = get_object_or_404(Product, pk=pk)
+
+        # Base queryset: approved and active, not the same product
+        base_qs = Product.objects.filter(status='APPROVED', is_active=True).exclude(id=base_product.id)
+
+        # Compute subscription-based boost per seller
+        active_sub_qs = Subscription.objects.filter(
+            user=OuterRef('seller'),
+            status='ACTIVE',
+            end_date__gt=timezone.now()
+        ).order_by('-end_date')
+
+        # Annotate: package name, seller_boost, same_seller flag
+        qs = base_qs.annotate(
+            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+        ).annotate(
+            seller_boost=Case(
+                When(package_name='Premium', then=Value(30)),
+                When(package_name='Platinum', then=Value(20)),
+                When(package_name='Gold', then=Value(10)),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+            same_seller=Case(
+                When(seller=base_product.seller, then=Value(1)),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+        ).order_by('-same_seller', '-seller_boost', '-is_featured', '-created_at')
+
+        # Optional: restrict to same category if requested ?same_category=true
+        same_category = request.query_params.get('same_category')
+        if same_category and same_category.lower() in ['1', 'true', 'yes']:
+            qs = qs.filter(category=base_product.category)
+
+        # Optional: limit top N without pagination if ?limit=N is provided
+        limit_param = request.query_params.get('limit')
+        if limit_param is not None:
+            try:
+                limit = max(0, min(int(limit_param), 100))  # safety cap
+            except ValueError:
+                limit = 0
+            if limit > 0:
+                qs = qs[:limit]
+            serializer = ProductListSerializer(qs, many=True)
+            return Response(serializer.data)
+
+        # Otherwise paginate normally if pagination is configured
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = ProductListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = ProductListSerializer(qs, many=True)
+        return Response(serializer.data)
 
 
 class ProductMediaViewSet(viewsets.ModelViewSet):

@@ -4,7 +4,8 @@ from .views import (
     MessageViewSet,
     ChatRoomViewSet,
     ChatMessageViewSet,
-    ChatRoomMembershipViewSet
+    ChatRoomMembershipViewSet,
+    NotificationsCountView
 )
 
 router = DefaultRouter()
@@ -15,4 +16,5 @@ router.register(r'chat-memberships', ChatRoomMembershipViewSet, basename='chatme
 
 urlpatterns = [
     path('', include(router.urls)),
-] 
+    path('notifications/counts/', NotificationsCountView.as_view(), name='notifications-counts'),
+]

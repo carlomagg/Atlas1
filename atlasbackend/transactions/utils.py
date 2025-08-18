@@ -27,9 +27,14 @@ def check_feature_access(user, feature_key):
     if not subscription:
         return False, None
     
+    # Features are defined on the SubscriptionPackage, not Subscription
+    package = subscription.package if subscription else None
+    if not package:
+        return False, None
+
     return (
-        subscription.has_feature(feature_key),
-        subscription.get_feature_value(feature_key)
+        package.has_feature(feature_key),
+        package.get_feature_value(feature_key)
     )
 
 

@@ -167,13 +167,16 @@ class ProductListSerializer(serializers.ModelSerializer):
     seller_info = UserBasicSerializer(source='seller', read_only=True)
     primary_image = serializers.SerializerMethodField()
     average_rating = serializers.SerializerMethodField()
+    seller_package = serializers.SerializerMethodField()
+    seller_package_label = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
         fields = [
             'id', 'title', 'slug', 'product_type', 'category', 'category_info',
             'seller', 'seller_info', 'primary_image',
-            'is_featured', 'average_rating', 'view_count', 'created_at'
+            'is_featured', 'average_rating', 'view_count', 'created_at',
+            'seller_package', 'seller_package_label'
         ]
         read_only_fields = ['slug', 'created_at', 'view_count']
         extra_kwargs = {
@@ -195,6 +198,15 @@ class ProductListSerializer(serializers.ModelSerializer):
         if reviews:
             return sum(review.rating for review in reviews) / len(reviews)
         return 0
+
+    def get_seller_package(self, obj):
+        # Returns the internal value of the seller's membership status (e.g., 'PREMIUM')
+        return getattr(obj.seller, 'member_status', None)
+
+    def get_seller_package_label(self, obj):
+        # Returns the human-readable label for the seller's membership status (e.g., 'Premium Member')
+        seller = getattr(obj, 'seller', None)
+        return seller.get_member_status_display() if seller and hasattr(seller, 'get_member_status_display') else None
 
 
 class ProductSerializer(serializers.ModelSerializer):
@@ -234,6 +246,8 @@ class ProductDetailSerializer(serializers.ModelSerializer):
     seller_info = UserBasicSerializer(source='seller', read_only=True)
     media = ProductMediaSerializer(many=True, read_only=True)
     specifications = ProductSpecificationSerializer(many=True, read_only=True)
+    seller_package = serializers.SerializerMethodField()
+    seller_package_label = serializers.SerializerMethodField()
     
     # Additional files for each field
     description_files = serializers.SerializerMethodField()
@@ -260,7 +274,8 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             'questions_answers', 'questions_answers_files',
             'seller', 'seller_info', 'status', 'rejection_reason',
             'is_active', 'is_featured', 'created_at', 'updated_at',
-            'view_count', 'media', 'specifications'
+            'view_count', 'media', 'specifications',
+            'seller_package', 'seller_package_label'
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at', 'view_count']
     
@@ -295,6 +310,15 @@ class ProductDetailSerializer(serializers.ModelSerializer):
 
     def get_questions_answers_files(self, obj):
         return self.get_field_files(obj, 'questions_answers')
+
+    def get_seller_package(self, obj):
+        # Returns the internal value of the seller's membership status (e.g., 'PREMIUM')
+        return getattr(obj.seller, 'member_status', None)
+
+    def get_seller_package_label(self, obj):
+        # Returns the human-readable label for the seller's membership status (e.g., 'Premium Member')
+        seller = getattr(obj, 'seller', None)
+        return seller.get_member_status_display() if seller and hasattr(seller, 'get_member_status_display') else None
 
 
 class ProductCreateUpdateSerializer(serializers.ModelSerializer):

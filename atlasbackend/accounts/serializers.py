@@ -154,11 +154,11 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
                   'is_active', 'date_joined', 'last_login', 'is_agent', 'is_agent_active',
                   'agent_approved_at', 'business_verification_status', 'business_verified_at',
                   'profile_image', 'profile_image_url', 'website', 'member_status', 'backup_email', 
-                  'alternative_email', 'department', 'social_media_contact', 'position', 'company')
+                  'alternative_email', 'department', 'social_media_contact', 'position', 'company', 'privacy_setting')
         read_only_fields = ('id', 'email', 'atlas_id', 'date_joined', 'last_login', 'is_active',
                            'is_agent', 'is_agent_active', 'agent_approved_at',
                            'business_verification_status', 'business_verified_at',
-                           'profile_image_url', 'company')
+                           'profile_image_url', 'company', 'privacy_setting')
     
     def validate(self, attrs):
         # Relax phone validation; accept numbers with or without country code.
@@ -249,6 +249,42 @@ class PublicUserSerializer(CountryFieldMixin, serializers.ModelSerializer):
         
         # If nothing available, return empty string
         return ""
+
+    def to_representation(self, instance):
+        """
+        Mask contact details based on the user's privacy_setting.
+        - ALL_MEMBERS: show everything
+        - PREMIUM_ONLY: only show contact details to PREMIUM or VIP members
+        - PRIVATE: hide email, phone_number and address from other users
+        The requesting user is available via serializer context.
+        """
+        data = super().to_representation(instance)
+        requester = self.context.get('request').user if self.context.get('request') else None
+
+        setting = getattr(instance, 'privacy_setting', 'ALL_MEMBERS')
+
+        def mask_contact():
+            data['phone_number'] = None
+            data['email'] = None
+            data['address'] = ''
+
+        if setting == 'ALL_MEMBERS':
+            return data
+        elif setting == 'PREMIUM_ONLY':
+            if not requester or requester.member_status not in ('PREMIUM', 'VIP'):
+                mask_contact()
+        elif setting == 'PRIVATE':
+            # Everyone except the owner cannot see contact details
+            if not requester or requester.id != instance.id:
+                mask_contact()
+
+        return data
+
+class PrivacySettingSerializer(serializers.ModelSerializer):
+    """Serializer limited to updating a user's privacy_setting."""
+    class Meta:
+        model = User
+        fields = ('privacy_setting',)
 
 class UpdateUserSerializer(UserSerializer):
     """

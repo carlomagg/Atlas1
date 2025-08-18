@@ -3,10 +3,15 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.views import APIView
+
 from django.contrib.auth import get_user_model
 from django.db.models import Q, Count, Case, When, IntegerField
 from django.utils import timezone
+
 from .models import Message, ChatRoom, ChatMessage, ChatRoomMembership
+from products.models import ContactSellerRequest, ProductRequestReply
+
 from .serializers import MessageSerializer, MessageListSerializer, ChatRoomSerializer, ChatMessageSerializer, ChatRoomMembershipSerializer
 from .pagination import MessagePagination
 from rest_framework.exceptions import PermissionDenied
@@ -272,4 +277,42 @@ class ChatRoomMembershipViewSet(viewsets.ModelViewSet):
         
         membership.is_muted = True
         membership.save()
-        return Response(ChatRoomMembershipSerializer(membership).data) 
+        return Response(ChatRoomMembershipSerializer(membership).data)
+
+class NotificationsCountView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        last_login = user.last_login
+
+        # Unread direct messages
+        unread_messages = Message.objects.filter(
+            recipient=user,
+            status='unread'
+        ).count()
+
+        # Contact-seller requests for user's products since last login (if available)
+        contact_requests_qs = ContactSellerRequest.objects.filter(
+            product__seller=user
+        )
+        if last_login:
+            contact_requests_qs = contact_requests_qs.filter(created_at__gte=last_login)
+        contact_requests_new = contact_requests_qs.count()
+
+        # Product request replies to requests created by the user since last login (if available)
+        replies_qs = ProductRequestReply.objects.filter(
+            product_request__created_by=user
+        )
+        if last_login:
+            replies_qs = replies_qs.filter(created_at__gte=last_login)
+        product_request_replies_new = replies_qs.count()
+
+        total = unread_messages + contact_requests_new + product_request_replies_new
+
+        return Response({
+            'unread_messages': unread_messages,
+            'new_contact_requests': contact_requests_new,
+            'new_product_request_replies': product_request_replies_new,
+            'total': total,
+        })

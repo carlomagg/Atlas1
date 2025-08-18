@@ -47,6 +47,13 @@ class User(AbstractUser):
         ('VIP', 'VIP Member'),
     ]
 
+    # Privacy setting choices
+    PRIVACY_CHOICES = [
+        ('ALL_MEMBERS', 'Allow full details for all members'),
+        ('PREMIUM_ONLY', 'Allow full contact details to premium members only'),
+        ('PRIVATE', 'Do not allow company info or contact details to be viewed'),
+    ]
+
     email = models.EmailField(unique=True)
     title = models.CharField(max_length=4, choices=TITLE_CHOICES)
     full_name = models.CharField(max_length=255)
@@ -61,6 +68,8 @@ class User(AbstractUser):
     
     # Member status field - active immediately after registration
     member_status = models.CharField(max_length=10, choices=MEMBER_STATUS_CHOICES, default='MEMBER', help_text='User membership status')
+    # User privacy setting controlling public exposure of contact/company info
+    privacy_setting = models.CharField(max_length=20, choices=PRIVACY_CHOICES, default='ALL_MEMBERS', help_text='Controls who can view contact and company information')
     
     # Agent related fields
     is_agent = models.BooleanField(default=False, help_text='Designates whether the user is an agent')

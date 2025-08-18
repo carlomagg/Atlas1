@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
 from rest_framework.parsers import JSONParser, FormParser, MultiPartParser
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
@@ -14,6 +15,7 @@ from datetime import timedelta
 import random
 import string
 from .permissions import IsUserOrReadOnly
+from django.db import transaction
 from .serializers import (
     InitialRegistrationSerializer,
     CompleteRegistrationSerializer,
@@ -434,6 +436,31 @@ class ChangePasswordView(APIView):
             }, status=status.HTTP_200_OK)
         
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+class PrivacySettingView(APIView):
+    """
+    GET: Return the current user's privacy setting.
+    PATCH/PUT: Update the current user's privacy setting.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from .serializers import PrivacySettingSerializer
+        serializer = PrivacySettingSerializer(request.user)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def patch(self, request):
+        from .serializers import PrivacySettingSerializer
+        serializer = PrivacySettingSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response({
+            'message': 'Privacy setting updated successfully',
+            'data': serializer.data
+        }, status=status.HTTP_200_OK)
+
+    def put(self, request):
+        return self.patch(request)
 
 class UserListCreateView(generics.ListAPIView):
     """
@@ -1325,11 +1352,8 @@ class AgentUserRegistrationView(generics.CreateAPIView):
     permission_classes = [IsAuthenticated]
     
     def get_permissions(self):
-        permission_classes = [IsAuthenticated]
-        user = self.request.user
-        if not (user.is_agent and user.is_agent_active):
-            return [PermissionDenied()]
-        return [permission() for permission in permission_classes]
+        # Return DRF permission instances; do NOT return exceptions here
+        return [IsAuthenticated()]
     
     def generate_atlas_id(self):
         """Generate a unique Atlas ID"""
@@ -1347,6 +1371,10 @@ class AgentUserRegistrationView(generics.CreateAPIView):
                 return atlas_id
     
     def create(self, request, *args, **kwargs):
+        # Ensure only active agents can use this endpoint
+        if not (request.user.is_agent and request.user.is_agent_active):
+            raise PermissionDenied("Only active agents can register new users")
+
         # Validate required fields
         required_fields = ['email', 'password', 'full_name', 'phone_number']
         for field in required_fields:
@@ -1355,41 +1383,130 @@ class AgentUserRegistrationView(generics.CreateAPIView):
                     {field: f"{field} is required"},
                     status=status.HTTP_400_BAD_REQUEST
                 )
+
+        # Early validation: if this registration is for an agent, ensure agent application fields are present
+        intends_agent = (
+            str(request.data.get('is_agent', '')).lower() in ['1', 'true', 'yes']
+            or request.data.get('business_type') == 'AGENT'
+            or isinstance(request.data.get('agent_application'), dict)
+        )
+        if intends_agent:
+            app_payload = request.data.get('agent_application') or {}
+            missing = []
+            for f in ['first_name', 'last_name', 'phone_number', 'address', 'bank_name', 'account_number', 'id_type', 'id_number']:
+                if not app_payload.get(f):
+                    missing.append(f)
+            if missing:
+                return Response({
+                    "agent_application": {
+                        "missing_fields": missing,
+                        "message": "Agent application details are required for registering an agent user"
+                    }
+                }, status=status.HTTP_400_BAD_REQUEST)
         
         try:
-            # Generate Atlas ID
-            atlas_id = self.generate_atlas_id()
+            with transaction.atomic():
+                # Enforce per-agent uniqueness: an agent cannot register the same email twice
+                existing_user = User.objects.filter(email=request.data['email']).first()
+                if existing_user:
+                    if existing_user.agent_referred_by_id == request.user.id:
+                        return Response(
+                            {"message": "You have already registered this user with this email"},
+                            status=status.HTTP_400_BAD_REQUEST
+                        )
+                    return Response(
+                        {"message": "A user with this email already exists"},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+                # Generate Atlas ID
+                atlas_id = self.generate_atlas_id()
+                
+                # Create the user
+                user_data = {
+                    'email': request.data['email'],
+                    'username': request.data['email'],  # Use email as username
+                    'password': request.data['password'],
+                    'full_name': request.data['full_name'],
+                    'phone_number': request.data['phone_number'],
+                    'atlas_id': atlas_id,  # Add Atlas ID
+                    # Optional fields with defaults
+                    'title': request.data.get('title', 'MR'),
+                    'company_name': request.data.get('company_name', ''),
+                    'country': request.data.get('country', 'NG'),
+                    'business_type': request.data.get('business_type', 'RETAILER')
+                }
+                
+                # Create user account
+                user = User.objects.create_user(**user_data)
+                
+                # Set the referring agent
+                user.agent_referred_by = request.user
+                user.save()
+                
+                # Create signup bonus for the agent
+                ReferralEarning.objects.create(
+                    agent=request.user,
+                    referred_user=user,
+                    earning_type='SIGNUP',
+                    amount=1000,  # Adjust bonus amount as needed
+                    description=f"Signup bonus for registering user {user.email}"
+                )
             
-            # Create the user
-            user_data = {
-                'email': request.data['email'],
-                'username': request.data['email'],  # Use email as username
-                'password': request.data['password'],
-                'full_name': request.data['full_name'],
-                'phone_number': request.data['phone_number'],
-                'atlas_id': atlas_id,  # Add Atlas ID
-                # Optional fields with defaults
-                'title': request.data.get('title', 'MR'),
-                'company_name': request.data.get('company_name', ''),
-                'country': request.data.get('country', 'NG'),
-                'business_type': request.data.get('business_type', 'RETAILER')
-            }
-            
-            # Create user account
-            user = User.objects.create_user(**user_data)
-            
-            # Set the referring agent
-            user.agent_referred_by = request.user
-            user.save()
-            
-            # Create signup bonus for the agent
-            ReferralEarning.objects.create(
-                agent=request.user,
-                referred_user=user,
-                earning_type='SIGNUP',
-                amount=1000,  # Adjust bonus amount as needed
-                description=f"Signup bonus for registering user {user.email}"
+            # If the new user is intended to be an agent, collect and submit agent application for admin approval
+            intends_agent = (
+                str(request.data.get('is_agent', '')).lower() in ['1', 'true', 'yes']
+                or request.data.get('business_type') == 'AGENT'
+                or isinstance(request.data.get('agent_application'), dict)
             )
+            if intends_agent:
+                app_payload = request.data.get('agent_application') or {}
+                # Minimal required fields for AgentApplication
+                missing = []
+                for f in ['first_name', 'last_name', 'phone_number', 'address', 'bank_name', 'account_number', 'id_type', 'id_number']:
+                    if not app_payload.get(f):
+                        missing.append(f)
+                if missing:
+                    # Trigger rollback by raising an exception
+                    raise ValidationError({
+                        "agent_application": {
+                            "missing_fields": missing,
+                            "message": "Agent application details are required for registering an agent user"
+                        }
+                    })
+                # Create AgentApplication with PENDING status for admin approval
+                AgentApplication.objects.create(
+                    user=user,
+                    first_name=app_payload['first_name'],
+                    last_name=app_payload['last_name'],
+                    phone_number=app_payload['phone_number'],
+                    email=user.email,
+                    address=app_payload['address'],
+                    bank_name=app_payload['bank_name'],
+                    account_number=app_payload['account_number'],
+                    id_type=app_payload['id_type'],
+                    id_number=app_payload['id_number'],
+                    id_document=app_payload.get('id_document'),
+                    status='PENDING',
+                    created_by=request.user,
+                )
+
+            # Send welcome email with login details
+            try:
+                subject = 'Welcome to Atlas — Your Account Details'
+                message = (
+                    f"Hello {user.full_name},\n\n"
+                    f"Your account has been created by our agent {request.user.full_name or request.user.email}.\n\n"
+                    f"Login details:\n"
+                    f"Email: {user.email}\n"
+                    f"Password: {request.data['password']}\n\n"
+                    f"You can change your password after login.\n"
+                )
+                from_email = settings.DEFAULT_FROM_EMAIL
+                send_mail(subject, message, from_email, [user.email], fail_silently=True)
+            except Exception:
+                # Don't block registration on email failure
+                pass
             
             # Generate login credentials response
             response_data = {

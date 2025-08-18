@@ -47,6 +47,48 @@ class MessageSerializer(serializers.ModelSerializer):
             )
         return data
 
+    def create(self, validated_data):
+        """
+        Maintain existing payload, but resolve recipient automatically when
+        recipient_atlas_id or recipient_email is provided.
+
+        Priority:
+        1) recipient (ID/FK) if already present
+        2) recipient_atlas_id (unique)
+        3) recipient_email (unique)
+        4) recipient_name -> do NOT auto-resolve; ask client to provide ID/email/atlas_id
+        """
+        recipient = validated_data.get('recipient')
+        recipient_atlas_id = validated_data.get('recipient_atlas_id')
+        recipient_email = validated_data.get('recipient_email')
+        recipient_name = validated_data.get('recipient_name')
+
+        # If recipient FK not provided, try to resolve using atlas_id or email
+        if not recipient:
+            user = None
+            if recipient_atlas_id:
+                user = User.objects.filter(atlas_id=recipient_atlas_id).first()
+                if not user:
+                    raise serializers.ValidationError({
+                        'recipient_atlas_id': f'No user found with atlas_id "{recipient_atlas_id}".'
+                    })
+            elif recipient_email:
+                user = User.objects.filter(email__iexact=recipient_email).first()
+                if not user:
+                    raise serializers.ValidationError({
+                        'recipient_email': f'No user found with email "{recipient_email}".'
+                    })
+            elif recipient_name:
+                # Names are not guaranteed unique; avoid ambiguous auto-resolution
+                raise serializers.ValidationError({
+                    'recipient_name': 'Name is ambiguous. Please provide recipient (user id), recipient_atlas_id, or recipient_email.'
+                })
+
+            if user:
+                validated_data['recipient'] = user
+
+        return super().create(validated_data)
+
 class MessageListSerializer(serializers.ModelSerializer):
     sender_details = UserBasicSerializer(source='sender', read_only=True)
     recipient_details = UserBasicSerializer(source='recipient', read_only=True)

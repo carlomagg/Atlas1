@@ -68,6 +68,7 @@ urlpatterns = [
     
     # Product listings and details
     path('list/', views.ProductListView.as_view(), name='product-list'),
+    path('search/', views.GlobalProductSearchView.as_view(), name='global-product-search'),
     path('detail/<slug:slug>/', views.ProductDetailView.as_view(), name='product-detail'),
     
     # Product approval

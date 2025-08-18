@@ -29,6 +29,7 @@ from .views import (
     AdminAgentApplicationSubmitView,
     AdminUserDetailView,
     PendingAgentUsersView,
+    PrivacySettingView,
     # Business verification views
     BusinessVerificationSubmitView,
     BusinessVerificationListView,
@@ -69,6 +70,7 @@ urlpatterns = [
     
     # User profile management
     path('profile/', UserDetailView.as_view(), name='user-profile'),
+    path('privacy/', PrivacySettingView.as_view(), name='user-privacy'),
     
     # Public user search by Atlas ID
     path('users/search/', PublicUserSearchView.as_view(), name='public-user-search'),
