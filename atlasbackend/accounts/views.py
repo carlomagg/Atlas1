@@ -1350,6 +1350,7 @@ class AgentUserRegistrationView(generics.CreateAPIView):
     This is a simplified version of user registration specifically for agents.
     """
     permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
     
     def get_permissions(self):
         # Return DRF permission instances; do NOT return exceptions here
@@ -1474,22 +1475,26 @@ class AgentUserRegistrationView(generics.CreateAPIView):
                             "message": "Agent application details are required for registering an agent user"
                         }
                     })
-                # Create AgentApplication with PENDING status for admin approval
-                AgentApplication.objects.create(
-                    user=user,
-                    first_name=app_payload['first_name'],
-                    last_name=app_payload['last_name'],
-                    phone_number=app_payload['phone_number'],
-                    email=user.email,
-                    address=app_payload['address'],
-                    bank_name=app_payload['bank_name'],
-                    account_number=app_payload['account_number'],
-                    id_type=app_payload['id_type'],
-                    id_number=app_payload['id_number'],
-                    id_document=app_payload.get('id_document'),
-                    status='PENDING',
-                    created_by=request.user,
-                )
+                # Create AgentApplication using serializer to support both file and URL uploads
+                from .serializers import AdminAgentApplicationSerializer
+                app_data = {
+                    'user_id': user.id,
+                    'first_name': app_payload['first_name'],
+                    'last_name': app_payload['last_name'],
+                    'phone_number': app_payload['phone_number'],
+                    'email': user.email,
+                    'address': app_payload['address'],
+                    'bank_name': app_payload['bank_name'],
+                    'account_number': app_payload['account_number'],
+                    'id_type': app_payload['id_type'],
+                    'id_number': app_payload['id_number'],
+                    # Optional inputs; serializer handles either
+                    'id_document': app_payload.get('id_document'),
+                    'id_document_url': app_payload.get('id_document_url'),
+                }
+                app_serializer = AdminAgentApplicationSerializer(data=app_data, context={'request': request})
+                app_serializer.is_valid(raise_exception=True)
+                app_serializer.save()
 
             # Send welcome email with login details
             try:
