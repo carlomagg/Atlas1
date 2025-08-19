@@ -1461,61 +1461,63 @@ class AgentUserRegistrationView(generics.CreateAPIView):
                     amount=1000,  # Adjust bonus amount as needed
                     description=f"Signup bonus for registering user {user.email}"
                 )
-            
-            # If the new user is intended to be an agent, collect and submit agent application for admin approval
-            intends_agent = (
-                str(request.data.get('is_agent', '')).lower() in ['1', 'true', 'yes']
-                or request.data.get('business_type') == 'AGENT'
-                or isinstance(request.data.get('agent_application'), dict)
-            )
-            if intends_agent:
-                app_payload = request.data.get('agent_application') or {}
-                # Parse JSON string payload if necessary
-                if isinstance(app_payload, str):
-                    try:
-                        app_payload = json.loads(app_payload)
-                    except Exception:
-                        app_payload = {}
-                # Minimal required fields for AgentApplication
-                missing = []
-                for f in ['first_name', 'last_name', 'phone_number', 'address', 'bank_name', 'account_number', 'id_type', 'id_number']:
-                    if not app_payload.get(f):
-                        missing.append(f)
-                if missing:
-                    # Trigger rollback by raising an exception
-                    raise ValidationError({
-                        "agent_application": {
-                            "missing_fields": missing,
-                            "message": "Agent application details are required for registering an agent user"
-                        }
-                    })
-                # Create AgentApplication using serializer to support both file and URL uploads
-                from .serializers import AdminAgentApplicationSerializer
-                # Try to pick file uploads from request.FILES supporting nested keys
-                uploaded_id_doc = (
-                    request.FILES.get('agent_application.id_document')
-                    or request.FILES.get('id_document')
-                    or None
+                
+                # If the new user is intended to be an agent, collect and submit agent application for admin approval
+                intends_agent = (
+                    str(request.data.get('is_agent', '')).lower() in ['1', 'true', 'yes']
+                    or request.data.get('business_type') == 'AGENT'
+                    or isinstance(request.data.get('agent_application'), dict)
+                    or isinstance(request.data.get('agent_application'), str)
                 )
+                if intends_agent:
+                    app_payload = request.data.get('agent_application') or {}
+                    # Parse JSON string payload if necessary
+                    if isinstance(app_payload, str):
+                        try:
+                            app_payload = json.loads(app_payload)
+                        except Exception:
+                            app_payload = {}
+                    # Minimal required fields for AgentApplication
+                    missing = []
+                    for f in ['first_name', 'last_name', 'phone_number', 'address', 'bank_name', 'account_number', 'id_type', 'id_number']:
+                        if not app_payload.get(f):
+                            missing.append(f)
+                    if missing:
+                        # Trigger rollback by raising an exception
+                        raise ValidationError({
+                            "agent_application": {
+                                "missing_fields": missing,
+                                "message": "Agent application details are required for registering an agent user"
+                            }
+                        })
+                    # Create AgentApplication using serializer to support both file and URL uploads
+                    from .serializers import AdminAgentApplicationSerializer
+                    # Try to pick file uploads from request.FILES supporting nested keys
+                    uploaded_id_doc = (
+                        request.FILES.get('agent_application.id_document')
+                        or request.FILES.get('id_document')
+                        or None
+                    )
 
-                app_data = {
-                    'user_id': user.id,
-                    'first_name': app_payload['first_name'],
-                    'last_name': app_payload['last_name'],
-                    'phone_number': app_payload['phone_number'],
-                    'email': user.email,
-                    'address': app_payload['address'],
-                    'bank_name': app_payload['bank_name'],
-                    'account_number': app_payload['account_number'],
-                    'id_type': app_payload['id_type'],
-                    'id_number': app_payload['id_number'],
-                    # Optional inputs; serializer handles either
-                    'id_document': uploaded_id_doc or app_payload.get('id_document'),
-                    'id_document_url': app_payload.get('id_document_url'),
-                }
-                app_serializer = AdminAgentApplicationSerializer(data=app_data, context={'request': request})
-                app_serializer.is_valid(raise_exception=True)
-                app_serializer.save()
+                    app_data = {
+                        'user_id': user.id,
+                        'first_name': app_payload['first_name'],
+                        'last_name': app_payload['last_name'],
+                        'phone_number': app_payload['phone_number'],
+                        'email': user.email,
+                        'address': app_payload['address'],
+                        'bank_name': app_payload['bank_name'],
+                        'account_number': app_payload['account_number'],
+                        'id_type': app_payload['id_type'],
+                        'id_number': app_payload['id_number'],
+                        # Optional inputs; serializer handles either
+                        'id_document': uploaded_id_doc or app_payload.get('id_document'),
+                        'id_document_url': app_payload.get('id_document_url'),
+                    }
+                    app_serializer = AdminAgentApplicationSerializer(data=app_data, context={'request': request})
+                    app_serializer.is_valid(raise_exception=True)
+                    app_serializer.save()
+            
 
             # Send welcome email with login details
             try:

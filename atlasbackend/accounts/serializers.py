@@ -348,6 +348,25 @@ class AgentApplicationSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'status', 'submitted_at', 'updated_at', 'rejection_reason']
     
+    def validate_id_type(self, value):
+        """Normalize common aliases and validate against model choices.
+        Accept NATIONAL_ID as NIN, DRIVER_LICENSE as DRIVERS_LICENSE, etc.
+        """
+        aliases = {
+            'NATIONAL_ID': 'NIN',
+            'NATIONAL_ID_CARD': 'NIN',
+            'DRIVER_LICENSE': 'DRIVERS_LICENSE',
+            'DRIVERS LICENCE': 'DRIVERS_LICENSE',
+            'INTERNATIONAL PASSPORT': 'INTERNATIONAL_PASSPORT',
+            'VOTERS CARD': 'VOTERS_CARD',
+        }
+        normalized = aliases.get(str(value).upper(), str(value).upper())
+        valid = [c[0] for c in AgentApplication.ID_CHOICES]
+        if normalized not in valid:
+            allowed = " | ".join(valid)
+            raise serializers.ValidationError(f"Invalid id_type. Allowed: {allowed}")
+        return normalized
+    
     def validate_referral_code(self, value):
         if value:
             try:
@@ -438,6 +457,25 @@ class AdminAgentApplicationSerializer(serializers.ModelSerializer):
             'country', 'business_type', 'referral_code'
         ]
         read_only_fields = ['id', 'status', 'submitted_at', 'updated_at', 'rejection_reason']
+    
+    def validate_id_type(self, value):
+        """Normalize common aliases and validate against model choices.
+        Accept NATIONAL_ID as NIN, DRIVER_LICENSE as DRIVERS_LICENSE, etc.
+        """
+        aliases = {
+            'NATIONAL_ID': 'NIN',
+            'NATIONAL_ID_CARD': 'NIN',
+            'DRIVER_LICENSE': 'DRIVERS_LICENSE',
+            'DRIVERS LICENCE': 'DRIVERS_LICENSE',
+            'INTERNATIONAL PASSPORT': 'INTERNATIONAL_PASSPORT',
+            'VOTERS CARD': 'VOTERS_CARD',
+        }
+        normalized = aliases.get(str(value).upper(), str(value).upper())
+        valid = [c[0] for c in AgentApplication.ID_CHOICES]
+        if normalized not in valid:
+            allowed = " | ".join(valid)
+            raise serializers.ValidationError(f"Invalid id_type. Allowed: {allowed}")
+        return normalized
     
     def validate(self, attrs):
         # Check if either user_id or all registration fields are provided
