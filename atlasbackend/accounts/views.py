@@ -7,6 +7,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
 from rest_framework.parsers import JSONParser, FormParser, MultiPartParser
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework_simplejwt.tokens import RefreshToken
+import json
 from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
 from django.conf import settings
@@ -1390,9 +1391,16 @@ class AgentUserRegistrationView(generics.CreateAPIView):
             str(request.data.get('is_agent', '')).lower() in ['1', 'true', 'yes']
             or request.data.get('business_type') == 'AGENT'
             or isinstance(request.data.get('agent_application'), dict)
+            or isinstance(request.data.get('agent_application'), str)
         )
         if intends_agent:
             app_payload = request.data.get('agent_application') or {}
+            # If sent as JSON string (common with multipart forms), parse it
+            if isinstance(app_payload, str):
+                try:
+                    app_payload = json.loads(app_payload)
+                except Exception:
+                    app_payload = {}
             missing = []
             for f in ['first_name', 'last_name', 'phone_number', 'address', 'bank_name', 'account_number', 'id_type', 'id_number']:
                 if not app_payload.get(f):
@@ -1462,6 +1470,12 @@ class AgentUserRegistrationView(generics.CreateAPIView):
             )
             if intends_agent:
                 app_payload = request.data.get('agent_application') or {}
+                # Parse JSON string payload if necessary
+                if isinstance(app_payload, str):
+                    try:
+                        app_payload = json.loads(app_payload)
+                    except Exception:
+                        app_payload = {}
                 # Minimal required fields for AgentApplication
                 missing = []
                 for f in ['first_name', 'last_name', 'phone_number', 'address', 'bank_name', 'account_number', 'id_type', 'id_number']:
@@ -1477,6 +1491,13 @@ class AgentUserRegistrationView(generics.CreateAPIView):
                     })
                 # Create AgentApplication using serializer to support both file and URL uploads
                 from .serializers import AdminAgentApplicationSerializer
+                # Try to pick file uploads from request.FILES supporting nested keys
+                uploaded_id_doc = (
+                    request.FILES.get('agent_application.id_document')
+                    or request.FILES.get('id_document')
+                    or None
+                )
+
                 app_data = {
                     'user_id': user.id,
                     'first_name': app_payload['first_name'],
@@ -1489,7 +1510,7 @@ class AgentUserRegistrationView(generics.CreateAPIView):
                     'id_type': app_payload['id_type'],
                     'id_number': app_payload['id_number'],
                     # Optional inputs; serializer handles either
-                    'id_document': app_payload.get('id_document'),
+                    'id_document': uploaded_id_doc or app_payload.get('id_document'),
                     'id_document_url': app_payload.get('id_document_url'),
                 }
                 app_serializer = AdminAgentApplicationSerializer(data=app_data, context={'request': request})
