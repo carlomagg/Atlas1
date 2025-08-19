@@ -15,11 +15,8 @@ router.register(r'contact-requests', views.ContactSellerRequestViewSet, basename
 # Nested routes for product resources
 products_router = NestedDefaultRouter(router, r'products', lookup='product')
 # Keep legacy endpoints for backward compatibility but they should be considered deprecated
-products_router.register(r'images', views.ProductImageViewSet, basename='product-images-deprecated')
-products_router.register(r'videos', views.ProductVideoViewSet, basename='product-videos-deprecated')
 products_router.register(r'brochures', views.ProductBrochureViewSet, basename='product-brochures')
 products_router.register(r'reviews', views.ProductReviewViewSet, basename='product-reviews')
-products_router.register(r'related', views.RelatedProductViewSet, basename='product-related')
 # The unified media endpoint (preferred approach)
 products_router.register(r'media', views.ProductMediaViewSet, basename='product-media')
 

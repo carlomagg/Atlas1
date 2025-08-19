@@ -17,21 +17,6 @@ from .models import (
 from django.utils import timezone
 from django.contrib import messages
 
-# Mark legacy media models as deprecated
-class ProductImageInline(admin.TabularInline):
-    model = ProductImage
-    extra = 1
-    verbose_name = "Product Image (Deprecated)"
-    verbose_name_plural = "Product Images (Deprecated)"
-    help_text = "DEPRECATED: Please use Product Media instead."
-
-class ProductVideoInline(admin.TabularInline):
-    model = ProductVideo
-    extra = 1
-    verbose_name = "Product Video (Deprecated)"
-    verbose_name_plural = "Product Videos (Deprecated)"
-    help_text = "DEPRECATED: Please use Product Media instead."
-
 class ProductBrochureInline(admin.TabularInline):
     model = ProductBrochure
     extra = 1
@@ -340,42 +325,6 @@ class ProductMediaAdmin(admin.ModelAdmin):
         extra_context = extra_context or {}
         if request.user.is_admin:
             extra_context['migrate_all_button'] = True
-        return super().changelist_view(request, extra_context=extra_context)
-
-@admin.register(ProductImage)
-class ProductImageAdmin(admin.ModelAdmin):
-    list_display = ['product', 'is_primary', 'created_at']
-    list_filter = ['is_primary', 'created_at']
-    search_fields = ['product__title']
-    readonly_fields = ['created_at']
-    
-    def get_model_perms(self, request):
-        """
-        Add a deprecated warning in admin interface
-        """
-        return {'view': True, 'add': True, 'change': True, 'delete': True}
-    
-    def changelist_view(self, request, extra_context=None):
-        extra_context = extra_context or {}
-        extra_context['title'] = "Product Images (Deprecated - Use Product Media instead)"
-        return super().changelist_view(request, extra_context=extra_context)
-
-@admin.register(ProductVideo)
-class ProductVideoAdmin(admin.ModelAdmin):
-    list_display = ['product', 'title', 'created_at']
-    list_filter = ['created_at']
-    search_fields = ['title', 'product__title']
-    readonly_fields = ['created_at']
-    
-    def get_model_perms(self, request):
-        """
-        Add a deprecated warning in admin interface
-        """
-        return {'view': True, 'add': True, 'change': True, 'delete': True}
-    
-    def changelist_view(self, request, extra_context=None):
-        extra_context = extra_context or {}
-        extra_context['title'] = "Product Videos (Deprecated - Use Product Media instead)"
         return super().changelist_view(request, extra_context=extra_context)
 
 @admin.register(ProductRequest)

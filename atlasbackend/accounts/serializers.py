@@ -11,8 +11,32 @@ import phonenumbers
 from django.db import models
 from django.utils import timezone
 from companies.serializers import CompanySerializer
+import requests
+from django.core.files.base import ContentFile
+from urllib.parse import urlparse
 
 User = get_user_model()
+
+
+def _download_file_from_url(file_url: str) -> ContentFile:
+    """Download a file from a URL and return a Django ContentFile with a best-effort filename.
+    Raises serializers.ValidationError on failure.
+    """
+    try:
+        resp = requests.get(file_url, timeout=15)
+    except requests.RequestException as e:
+        raise serializers.ValidationError({
+            'id_document_url': f'Failed to fetch file from URL: {e}'
+        })
+    if resp.status_code != 200:
+        raise serializers.ValidationError({
+            'id_document_url': f'Failed to fetch file from URL (status {resp.status_code})'
+        })
+    # Derive filename
+    parsed = urlparse(file_url)
+    filename = parsed.path.split('/')[-1] or 'document'
+    content = ContentFile(resp.content, name=filename)
+    return content
 
 class InitialRegistrationSerializer(serializers.ModelSerializer):
     class Meta:
@@ -311,6 +335,7 @@ class AgentApplicationSerializer(serializers.ModelSerializer):
     Serializer for creating and updating agent applications
     """
     id_document = serializers.FileField(required=False)
+    id_document_url = serializers.URLField(required=False)
     referral_code = serializers.CharField(required=False, write_only=True)
     
     class Meta:
@@ -318,7 +343,7 @@ class AgentApplicationSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'first_name', 'last_name', 'phone_number', 'email', 
             'address', 'bank_name', 'account_number', 'id_type', 
-            'id_number', 'id_document', 'status', 'submitted_at', 
+            'id_number', 'id_document', 'id_document_url', 'status', 'submitted_at', 
             'updated_at', 'rejection_reason', 'referral_code'
         ]
         read_only_fields = ['id', 'status', 'submitted_at', 'updated_at', 'rejection_reason']
@@ -343,6 +368,10 @@ class AgentApplicationSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         user = self.context['request'].user
         referral_code = validated_data.pop('referral_code', None)
+        # Support URL-based id_document
+        id_document_url = validated_data.pop('id_document_url', None)
+        if id_document_url and not validated_data.get('id_document'):
+            validated_data['id_document'] = _download_file_from_url(id_document_url)
         
         validated_data['user'] = user
         validated_data['created_by'] = user
@@ -394,6 +423,7 @@ class AdminAgentApplicationSerializer(serializers.ModelSerializer):
     country = CountryField(write_only=True, required=False, allow_blank=True)
     business_type = serializers.ChoiceField(choices=User.BUSINESS_TYPES, write_only=True, required=False)
     referral_code = serializers.CharField(write_only=True, required=False)
+    id_document_url = serializers.URLField(required=False)
     
     class Meta:
         model = AgentApplication
@@ -401,7 +431,7 @@ class AdminAgentApplicationSerializer(serializers.ModelSerializer):
             'id', 'user_id', 'user_email', 'user_full_name',
             'first_name', 'last_name', 'phone_number', 'email', 
             'address', 'bank_name', 'account_number', 'id_type', 
-            'id_number', 'id_document', 'status', 'submitted_at', 
+            'id_number', 'id_document', 'id_document_url', 'status', 'submitted_at', 
             'updated_at', 'rejection_reason',
             # New user registration fields
             'password', 'full_name', 'title', 'company_name',
@@ -439,6 +469,8 @@ class AdminAgentApplicationSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         creator = self.context['request'].user
         referral_code = validated_data.pop('referral_code', None)
+        # Convert id_document_url to file if provided and file not included
+        id_document_url = validated_data.pop('id_document_url', None)
         
         if 'user_id' not in validated_data:
             email_value = validated_data.get('email')
@@ -493,6 +525,10 @@ class AdminAgentApplicationSerializer(serializers.ModelSerializer):
         
         validated_data['user'] = user
         validated_data['created_by'] = creator
+
+        # Apply id_document_url if present
+        if id_document_url and not validated_data.get('id_document'):
+            validated_data['id_document'] = _download_file_from_url(id_document_url)
         
         if creator.is_admin:
             validated_data['status'] = 'APPROVED'
