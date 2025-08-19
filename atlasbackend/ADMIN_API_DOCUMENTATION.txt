@@ -28,7 +28,7 @@ Send the token in the Authorization header:
 Authorization: Bearer your_access_token
 
 
-PERMISSION MANAGEMENT
+PERMISSION MANAGEMENT 2
 -------------------
 
 1. List All Permissions
