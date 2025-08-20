@@ -185,12 +185,14 @@ class ProductListSerializer(serializers.ModelSerializer):
         }
 
     def get_primary_image(self, obj):
-        primary_image = obj.images.filter(is_primary=True).first()
-        if not primary_image:
-            primary_image = obj.images.first()
+        # Use unified ProductMedia (same as admin) rather than legacy ProductImage
+        primary_media = obj.media.filter(media_type='image', is_primary=True).first()
+        if not primary_media:
+            primary_media = obj.media.filter(media_type='image').first()
 
-        if primary_image:
-            return ProductImageSerializer(primary_image).data.get('image')
+        if primary_media:
+            # Return the direct file URL string for list thumbnails
+            return ProductMediaSerializer(primary_media).data.get('file')
         return None
 
     def get_average_rating(self, obj):

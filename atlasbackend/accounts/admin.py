@@ -360,8 +360,8 @@ class CustomUserAdmin(BaseUserAdmin):
     add_form = UserCreationForm
 
     list_display = ('email', 'atlas_id', 'full_name', 'referral_code', 'is_admin', 'is_agent', 'is_agent_active', 
-                   'referral_link_status', 'total_earnings', 'is_active', 'is_staff')
-    list_filter = ('is_admin', 'is_agent', 'is_agent_active', 'referral_link_active', 'country', 
+                   'business_verification_status', 'referral_link_status', 'total_earnings', 'is_active', 'is_staff')
+    list_filter = ('is_admin', 'is_agent', 'is_agent_active', 'business_verification_status', 'referral_link_active', 'country', 
                   'is_active', 'is_staff')
     search_fields = ('email', 'atlas_id', 'full_name', 'phone_number')
     ordering = ('email',)
@@ -390,6 +390,11 @@ class CustomUserAdmin(BaseUserAdmin):
             'classes': ('collapse',),
             'description': 'Overview of referral performance'
         }),
+        ('Business Verification', {
+            'fields': ('business_verification_status', 'business_verified_at', 'business_verified_by'),
+            'classes': ('collapse',),
+            'description': 'Business verification status and audit info'
+        }),
         ('Permissions', {
             'fields': ('is_active', 'is_staff', 'is_superuser', 'groups', 'user_permissions'),
             'classes': ('collapse',),
@@ -404,7 +409,7 @@ class CustomUserAdmin(BaseUserAdmin):
         }),
     )
 
-    readonly_fields = ('atlas_id', 'referral_code', 'total_earnings', 'referred_users_count')
+    readonly_fields = ('atlas_id', 'referral_code', 'total_earnings', 'referred_users_count', 'business_verified_at', 'business_verified_by')
     inlines = [CompanyInline, ReferralInline, AgentApplicationInline, BusinessVerificationInline]
 
     def referral_link_status(self, obj):
