@@ -82,6 +82,7 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
      'whitenoise.middleware.WhiteNoiseMiddleware',
+    'atlasbackend.middleware.CloudinaryCSPMiddleware',
 ]
 
 # Custom user model
@@ -262,7 +263,8 @@ MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 cloudinary.config(
     cloud_name=env('CLOUDINARY_CLOUD_NAME'),
     api_key=env('CLOUDINARY_API_KEY'),
-    api_secret=env('CLOUDINARY_API_SECRET')
+    api_secret=env('CLOUDINARY_API_SECRET'),
+    secure=True  # Force HTTPS secure URLs
 )
 
 # Always use Cloudinary for media storage

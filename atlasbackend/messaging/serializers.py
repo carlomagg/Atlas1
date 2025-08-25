@@ -62,8 +62,9 @@ class MessageSerializer(serializers.ModelSerializer):
         read_only_fields = ('sender', 'created_at', 'updated_at', 'status', 'is_spam')
 
     def get_attachment_url(self, obj):
+        # With Cloudinary storage and secure=True, this is already an absolute HTTPS URL
         if obj.attachment:
-            return self.context['request'].build_absolute_uri(obj.attachment.url)
+            return obj.attachment.url
         return None
 
     def get_replies_count(self, obj):
@@ -458,9 +459,7 @@ class ChatMessageSerializer(serializers.ModelSerializer):
         return super().create(validated_data)
 
     def get_attachment_url(self, obj):
-        request = self.context.get('request')
-        if obj.attachment and request is not None:
-            return request.build_absolute_uri(obj.attachment.url)
+        # Always return the storage-provided absolute URL (Cloudinary, secure)
         if obj.attachment:
             return obj.attachment.url
         return None
