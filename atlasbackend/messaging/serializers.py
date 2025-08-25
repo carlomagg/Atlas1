@@ -63,9 +63,13 @@ class MessageSerializer(serializers.ModelSerializer):
 
     def get_attachment_url(self, obj):
         # With Cloudinary storage and secure=True, this is already an absolute HTTPS URL
-        if obj.attachment:
+        if not obj.attachment:
+            return None
+        # Be defensive: if storage is misconfigured or URL building fails, avoid 500s
+        try:
             return obj.attachment.url
-        return None
+        except Exception:
+            return None
 
     def get_replies_count(self, obj):
         return obj.replies.count()
@@ -373,8 +377,12 @@ class ChatMessageSerializer(serializers.ModelSerializer):
         return obj.sender.full_name
 
     def get_sender_avatar(self, obj):
-        if obj.sender.profile_image:
-            return obj.sender.profile_image.url
+        # Be defensive: URL generation may fail if storage/env is misconfigured
+        try:
+            if obj.sender.profile_image:
+                return obj.sender.profile_image.url
+        except Exception:
+            return None
         return None
 
     def validate(self, data):
@@ -460,19 +468,30 @@ class ChatMessageSerializer(serializers.ModelSerializer):
 
     def get_attachment_url(self, obj):
         # Always return the storage-provided absolute URL (Cloudinary, secure)
-        if obj.attachment:
+        if not obj.attachment:
+            return None
+        # Be defensive: avoid API 500s when URL building raises
+        try:
             return obj.attachment.url
-        return None
+        except Exception:
+            return None
 
     def get_attachment_mime(self, obj):
         if not obj.attachment:
             return None
-        # Try to use file's content_type if available; fallback to filename
-        content_type = getattr(getattr(obj.attachment, 'file', None), 'content_type', None)
-        if content_type:
-            return content_type
-        mime, _ = mimetypes.guess_type(obj.attachment.name or '')
-        return mime
+        # Do NOT access obj.attachment.file; some storages may attempt a remote open and fail.
+        try:
+            name = None
+            # Prefer explicit attachment_name if provided
+            if getattr(obj, 'attachment_name', None):
+                name = obj.attachment_name
+            # Fallback to stored file name
+            if not name:
+                name = getattr(obj.attachment, 'name', '')
+            mime, _ = mimetypes.guess_type(name or '')
+            return mime
+        except Exception:
+            return None
 
     def get_attachment_is_image(self, obj):
         mime = self.get_attachment_mime(obj)
@@ -487,10 +506,17 @@ class ChatRoomMembershipSerializer(serializers.ModelSerializer):
         read_only_fields = ['joined_at']
 
     def get_user_details(self, obj):
+        # Avoid crashing if profile image URL cannot be built
+        profile_url = None
+        try:
+            if obj.user.profile_image:
+                profile_url = obj.user.profile_image.url
+        except Exception:
+            profile_url = None
         return {
             'full_name': obj.user.full_name,
             'email': obj.user.email,
-            'profile_image': obj.user.profile_image.url if obj.user.profile_image else None
+            'profile_image': profile_url,
         } 
 
 class ChatTopicSerializer(serializers.ModelSerializer):

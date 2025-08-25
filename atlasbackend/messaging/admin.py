@@ -29,6 +29,10 @@ class ChatRoomAdmin(admin.ModelAdmin):
 @admin.register(ChatMessage)
 class ChatMessageAdmin(admin.ModelAdmin):
     list_display = ('sender', 'room', 'created_at', 'is_admin_broadcast', 'is_pinned')
+    # Make boolean fields editable inline so they render as checkboxes instead of icons
+    list_editable = ('is_admin_broadcast', 'is_pinned')
+    # Ensure list_display_links does not include editable fields
+    list_display_links = ('sender', 'room', 'created_at')
     list_filter = ('room__state', 'is_admin_broadcast', 'is_pinned', 'created_at')
     search_fields = ('content', 'sender__email', 'room__name', 'room__state')
     date_hierarchy = 'created_at'

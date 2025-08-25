@@ -286,6 +286,13 @@ class ChatMessageViewSet(viewsets.ModelViewSet):
         if room_id:
             queryset = queryset.filter(room_id=room_id)
 
+        # Ordering: pinned first, then broadcasts, then newest messages
+        queryset = queryset.order_by(
+            Case(When(is_pinned=True, then=0), default=1, output_field=IntegerField()),
+            Case(When(is_admin_broadcast=True, then=0), default=1, output_field=IntegerField()),
+            '-created_at'
+        )
+
         return queryset
 
 

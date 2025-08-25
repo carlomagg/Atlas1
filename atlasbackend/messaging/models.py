@@ -2,6 +2,7 @@ from django.db import models
 from django.conf import settings
 from django.utils import timezone
 from django_countries.fields import CountryField
+from cloudinary_storage.storage import RawMediaCloudinaryStorage
 
 class Message(models.Model):
     MESSAGE_STATUS = (
@@ -23,8 +24,8 @@ class Message(models.Model):
     subject = models.CharField(max_length=255)
     body = models.TextField()  # Will store HTML content from rich text editor
     
-    # File attachments
-    attachment = models.FileField(upload_to='message_attachments/', blank=True, null=True)
+    # File attachments (store all types on Cloudinary as raw files)
+    attachment = models.FileField(upload_to='message_attachments/', storage=RawMediaCloudinaryStorage(), blank=True, null=True)
     attachment_name = models.CharField(max_length=255, blank=True, null=True)
     
     # Metadata
@@ -130,7 +131,7 @@ class ChatMessage(models.Model):
     content = models.TextField(blank=True, null=True)
     # Optional topic association for forum-like conversations
     topic = models.ForeignKey('ChatTopic', on_delete=models.CASCADE, related_name='messages', null=True, blank=True)
-    attachment = models.FileField(upload_to='chat_attachments/', blank=True, null=True)
+    attachment = models.FileField(upload_to='chat_attachments/', storage=RawMediaCloudinaryStorage(), blank=True, null=True)
     attachment_name = models.CharField(max_length=255, blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     is_admin_broadcast = models.BooleanField(default=False)
