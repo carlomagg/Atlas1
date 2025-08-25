@@ -244,8 +244,7 @@ class ProductReview(models.Model):
     
     class Meta:
         ordering = ['-created_at']
-        # Ensure a user can only review a product once
-        unique_together = ('product', 'user')
+        # Multiple reviews per user per product are allowed
         
     def __str__(self):
         return f"Review by {self.user.email} for {self.product.title}"
@@ -319,6 +318,23 @@ class ContactSellerRequest(models.Model):
     def __str__(self):
         return f"Contact request for {self.product.title} by {self.sender.email}"
 
+class ContactSellerReply(models.Model):
+    """
+    Reply model for ongoing conversations on ContactSellerRequest
+    """
+    contact_request = models.ForeignKey(ContactSellerRequest, on_delete=models.CASCADE, related_name='replies')
+    sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_contact_replies')
+    message = models.TextField()
+    attachment = models.FileField(upload_to='contact_seller_replies/', null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at']
+        verbose_name_plural = 'Contact seller replies'
+
+    def __str__(self):
+        return f"Reply to contact request for {self.contact_request.product.title} by {self.sender.get_full_name()}"
+
 class ProductRequest(models.Model):
     STATUS_CHOICES = (
         ('ACTIVE', 'Active'),
@@ -354,6 +370,8 @@ class ProductRequest(models.Model):
     # Basic Information
     product_name = models.CharField(max_length=255)
     category = models.ForeignKey('products.Category', on_delete=models.SET_NULL, null=True)
+    # Optional free-text category input (does not link to Category model)
+    category_text_input = models.CharField(max_length=255, null=True, blank=True)
     
     # Location Information (text fields)
     country_text = models.CharField(max_length=100, null=True, blank=True)
@@ -412,6 +430,9 @@ class ProductRequestReply(models.Model):
     message = models.TextField()
     attachment = models.FileField(upload_to='product_request_replies/', null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Read tracking for the recipient (the product_request creator)
+    is_read = models.BooleanField(default=False)
+    read_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['created_at']
@@ -419,6 +440,18 @@ class ProductRequestReply(models.Model):
 
     def __str__(self):
         return f"Reply to {self.product_request.product_name} by {self.sender.get_full_name()}"
+
+    def mark_as_read(self):
+        if not self.is_read:
+            self.is_read = True
+            self.read_at = timezone.now()
+            self.save(update_fields=['is_read', 'read_at'])
+
+    def mark_as_unread(self):
+        if self.is_read:
+            self.is_read = False
+            self.read_at = None
+            self.save(update_fields=['is_read', 'read_at'])
 
 def product_additional_file_path(instance, filename):
     """Generate path for additional product files"""

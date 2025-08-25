@@ -777,11 +777,7 @@ class AgentApplicationSubmitView(generics.CreateAPIView):
         
     def send_admin_notification(self, application):
         from django.conf import settings
-        from django.core.mail import mail_admins
-        
-        # Get admin email addresses from settings or use default
-        admin_emails = getattr(settings, 'ADMIN_EMAILS', [])
-        
+        from django.contrib.auth import get_user_model
         # Prepare email content
         subject = f"New Agent Application: {application.first_name} {application.last_name}"
         message = f"""
@@ -795,9 +791,20 @@ class AgentApplicationSubmitView(generics.CreateAPIView):
         Please log in to the admin portal to review and process this application.
         """
         
-        # Send email to admins
+        # Resolve recipients: all staff/superusers/custom-admins + optional ADMIN_EMAILS list
         try:
-            mail_admins(subject, message, fail_silently=True)
+            User = get_user_model()
+            queryset = User.objects.filter(
+                models.Q(is_staff=True) | models.Q(is_superuser=True) | models.Q(is_admin=True)
+            ).exclude(email__isnull=True).exclude(email="")
+            recipients = list(queryset.values_list('email', flat=True).distinct())
+            extra = getattr(settings, 'ADMIN_EMAILS', [])
+            if isinstance(extra, (list, tuple)):
+                recipients.extend([e for e in extra if e])
+            # de-duplicate
+            recipients = list(dict.fromkeys(recipients))
+            if recipients:
+                send_mail(subject, message, settings.DEFAULT_FROM_EMAIL, recipients, fail_silently=True)
         except Exception as e:
             # Log the error, but don't block the application submission
             import logging
@@ -1078,7 +1085,7 @@ class BusinessVerificationSubmitView(generics.CreateAPIView):
 
     def send_admin_notification(self, verification):
         from django.conf import settings
-        from django.core.mail import mail_admins
+        from django.contrib.auth import get_user_model
         subject = f"New Business Verification: {verification.company_legal_name}"
         message = f"""
         A new business verification application has been submitted and requires your review:
@@ -1091,7 +1098,17 @@ class BusinessVerificationSubmitView(generics.CreateAPIView):
         Please log in to the admin portal to review and process this verification.
         """
         try:
-            mail_admins(subject, message, fail_silently=True)
+            User = get_user_model()
+            queryset = User.objects.filter(
+                models.Q(is_staff=True) | models.Q(is_superuser=True) | models.Q(is_admin=True)
+            ).exclude(email__isnull=True).exclude(email="")
+            recipients = list(queryset.values_list('email', flat=True).distinct())
+            extra = getattr(settings, 'ADMIN_EMAILS', [])
+            if isinstance(extra, (list, tuple)):
+                recipients.extend([e for e in extra if e])
+            recipients = list(dict.fromkeys(recipients))
+            if recipients:
+                send_mail(subject, message, settings.DEFAULT_FROM_EMAIL, recipients, fail_silently=True)
         except Exception as e:
             import logging
             logger = logging.getLogger(__name__)

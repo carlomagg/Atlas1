@@ -12,7 +12,8 @@ from .models import (
     ProductMedia,
     ContactSellerRequest,
     ProductRequest,
-    ProductRequestReply
+    ProductRequestReply,
+    ProductAdditionalFile
 )
 from django.utils import timezone
 from django.contrib import messages
@@ -37,6 +38,12 @@ class ProductSpecificationInline(admin.TabularInline):
 class ProductMediaInline(admin.TabularInline):
     model = ProductMedia
     extra = 1
+
+class ProductAdditionalFileInline(admin.TabularInline):
+    model = ProductAdditionalFile
+    extra = 1
+    fields = ['field_type', 'title', 'file', 'created_at']
+    readonly_fields = ['created_at']
 
 class ProductRequestReplyInline(admin.TabularInline):
     model = ProductRequestReply
@@ -145,7 +152,7 @@ class ProductAdmin(admin.ModelAdmin):
     search_fields = ['title', 'description', 'keywords', 'article_model_no']
     readonly_fields = ['slug', 'view_count', 'created_at', 'updated_at', 'processed_at']
     filter_horizontal = ['related_products']
-    inlines = [ProductMediaInline, ProductBrochureInline, ProductReviewInline, ProductSpecificationInline]
+    inlines = [ProductMediaInline, ProductBrochureInline, ProductReviewInline, ProductSpecificationInline, ProductAdditionalFileInline]
     actions = [approve_products, reject_products]
     fieldsets = (
         ('Basic Information', {
@@ -181,6 +188,14 @@ class ProductAdmin(admin.ModelAdmin):
                 obj.processed_by = request.user
         
         super().save_model(request, obj, form, change)
+
+@admin.register(ProductAdditionalFile)
+class ProductAdditionalFileAdmin(admin.ModelAdmin):
+    list_display = ['id', 'product', 'field_type', 'title', 'file', 'created_at']
+    list_filter = ['field_type', 'created_at', 'product__category']
+    search_fields = ['title', 'product__title', 'product__seller__full_name']
+    readonly_fields = ['created_at']
+    raw_id_fields = ['product']
 
 @admin.register(ProductReview)
 class ProductReviewAdmin(admin.ModelAdmin):
@@ -333,6 +348,7 @@ class ProductRequestAdmin(admin.ModelAdmin):
         'product_name', 
         'created_by', 
         'business_type',
+        'category_display',
         'status',
         'created_at',
         'is_buyer',
@@ -342,6 +358,7 @@ class ProductRequestAdmin(admin.ModelAdmin):
     list_filter = [
         'status',
         'business_type',
+        'category',
         'is_buyer',
         'is_supplier',
         'only_paid_members',
@@ -354,7 +371,9 @@ class ProductRequestAdmin(admin.ModelAdmin):
         'details',
         'country_text',
         'state_text',
-        'local_government_text'
+        'local_government_text',
+        'category__name',
+        'category_text_input'
     ]
     readonly_fields = [
         'created_at',
@@ -367,6 +386,7 @@ class ProductRequestAdmin(admin.ModelAdmin):
             'fields': [
                 'product_name',
                 'category',
+                'category_text_input',
                 'business_type',
                 'created_by'
             ]
@@ -407,6 +427,12 @@ class ProductRequestAdmin(admin.ModelAdmin):
             ]
         })
     ]
+
+    def category_display(self, obj):
+        """Show linked category name or the free-text input as fallback."""
+        return obj.category.name if obj.category else (obj.category_text_input or '-')
+
+    category_display.short_description = 'Category'
 
 @admin.register(ProductRequestReply)
 class ProductRequestReplyAdmin(admin.ModelAdmin):

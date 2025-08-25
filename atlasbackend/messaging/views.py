@@ -2,17 +2,31 @@ from rest_framework import viewsets, status, filters
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.views import APIView
+from django.http import Http404
 
 from django.contrib.auth import get_user_model
 from django.db.models import Q, Count, Case, When, IntegerField
 from django.utils import timezone
 
-from .models import Message, ChatRoom, ChatMessage, ChatRoomMembership
+from .models import (
+    Message,
+    ChatRoom,
+    ChatMessage,
+    ChatRoomMembership,
+    ChatTopic,  # kept for chat topics association only
+    ChatTopicMembership,
+)
 from products.models import ContactSellerRequest, ProductRequestReply
 
-from .serializers import MessageSerializer, MessageListSerializer, ChatRoomSerializer, ChatMessageSerializer, ChatRoomMembershipSerializer
+from .serializers import (
+    MessageSerializer,
+    MessageListSerializer,
+    ChatRoomSerializer,
+    ChatMessageSerializer,
+    ChatRoomMembershipSerializer,
+)
 from .pagination import MessagePagination
 from rest_framework.exceptions import PermissionDenied
 
@@ -20,8 +34,8 @@ User = get_user_model()
 
 class MessageViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
-    parser_classes = (MultiPartParser, FormParser)
-    filterset_fields = ['status', 'is_spam', 'is_flagged', 'is_reported', 'has_reply']
+    parser_classes = (MultiPartParser, FormParser, JSONParser)
+    filterset_fields = ['status', 'is_spam', 'is_flagged', 'is_reported', 'has_reply', 'parent_message', 'recipient', 'sender']
     search_fields = ['subject', 'body', 'recipient_name', 'recipient_email', 'recipient_atlas_id']
     ordering_fields = ['created_at', 'updated_at']
     ordering = ['-created_at']
@@ -154,6 +168,15 @@ class MessageViewSet(viewsets.ModelViewSet):
         parent_message.set_reply_status()
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
+    @action(detail=True, methods=['get'])
+    def thread(self, request, pk=None):
+        """Return the parent message and its replies (ascending by created_at)."""
+        parent = self.get_object()
+        replies_qs = parent.replies.order_by('created_at')
+        parent_data = self.get_serializer(parent).data
+        replies_data = self.get_serializer(replies_qs, many=True).data
+        return Response({'parent': parent_data, 'replies': replies_data})
+
     @action(detail=True, methods=['post'])
     def mark_as_read(self, request, pk=None):
         message = self.get_object()
@@ -185,20 +208,31 @@ class MessageViewSet(viewsets.ModelViewSet):
         return Response({'status': 'message reported'})
 
     def destroy(self, request, *args, **kwargs):
-        message = self.get_object()
-        message.soft_delete()
+        """
+        Hard delete. If the message is already gone or not accessible in the
+        queryset (e.g., deleted earlier), return 204 to keep DELETE idempotent.
+        """
+        try:
+            message = self.get_object()
+        except Http404:
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        message.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 class ChatRoomViewSet(viewsets.ModelViewSet):
     serializer_class = ChatRoomSerializer
     permission_classes = [IsAuthenticated]
+    parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     def get_queryset(self):
         if self.request.user.is_admin:
             return ChatRoom.objects.all()
         elif self.request.user.is_agent and self.request.user.is_agent_active:
-            # Agents can only see their state's chat room
-            return ChatRoom.objects.filter(state=self.request.user.state)
+            # Restore original agent-only visibility (no public forum mixing here)
+            return ChatRoom.objects.filter(
+                Q(country=self.request.user.country, state=self.request.user.state)
+                | Q(country__isnull=True, state=self.request.user.state)
+            )
         raise PermissionDenied("Only active agents can access chat rooms")
 
     def perform_create(self, serializer):
@@ -212,33 +246,64 @@ class ChatRoomViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Only admins can broadcast messages")
         
         room = self.get_object()
-        message = ChatMessage.objects.create(
-            room=room,
-            sender=request.user,
-            content=request.data.get('content'),
-            is_admin_broadcast=True
-        )
-        return Response(ChatMessageSerializer(message).data)
+        # Use serializer to support content + attachments (file/url/base64)
+        payload = {**request.data}
+        serializer = ChatMessageSerializer(data=payload, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        message = serializer.save(room=room, sender=request.user, is_admin_broadcast=True)
+        return Response(ChatMessageSerializer(message, context={'request': request}).data)
 
 class ChatMessageViewSet(viewsets.ModelViewSet):
     serializer_class = ChatMessageSerializer
     permission_classes = [IsAuthenticated]
+    parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     def get_queryset(self):
-        if self.request.user.is_admin:
-            return ChatMessage.objects.all()
-        elif self.request.user.is_agent and self.request.user.is_agent_active:
-            # Agents can only see messages from their state's chat room
-            return ChatMessage.objects.filter(room__state=self.request.user.state)
-        raise PermissionDenied("Only active agents can access chat messages")
+        """Return chat messages with optional room filtering.
+
+        Supports query param `room` (room id) to limit messages to a single room.
+        Permissions:
+        - Admins: can view all rooms (and filter by any room id)
+        - Active agents: limited to their state's room, optional filter by that room id
+        """
+
+        user = self.request.user
+        queryset = ChatMessage.objects.all()
+
+        if user.is_admin:
+            pass  # admins see all
+        elif user.is_agent and user.is_agent_active:
+            # Restore original agent-only room messages
+            queryset = queryset.filter(
+                Q(room__country=user.country, room__state=user.state)
+                | Q(room__country__isnull=True, room__state=user.state)
+            )
+        else:
+            raise PermissionDenied("Only active agents can access chat messages")
+
+        # Optional room filter by id
+        room_id = self.request.query_params.get('room')
+        if room_id:
+            queryset = queryset.filter(room_id=room_id)
+
+        return queryset
+
 
     def perform_create(self, serializer):
         if not self.request.user.is_agent and not self.request.user.is_admin:
             raise PermissionDenied("Only agents and admins can send messages")
         
         room = serializer.validated_data['room']
-        if not self.request.user.is_admin and room.state != self.request.user.state:
-            raise PermissionDenied("You can only send messages to your state's chat room")
+        if not self.request.user.is_admin:
+            # Allow send iff the room is visible to the agent (same logic as ChatRoomViewSet.get_queryset)
+            visible = ChatRoom.objects.filter(
+                Q(id=room.id) & (
+                    Q(country=self.request.user.country, state=self.request.user.state)
+                    | Q(country__isnull=True, state=self.request.user.state)
+                )
+            ).exists()
+            if not visible:
+                raise PermissionDenied("You can only send messages to your Country+State chat room")
         
         serializer.save(sender=self.request.user)
 
@@ -279,6 +344,8 @@ class ChatRoomMembershipViewSet(viewsets.ModelViewSet):
         membership.save()
         return Response(ChatRoomMembershipSerializer(membership).data)
 
+## Forum endpoints removed
+
 class NotificationsCountView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -308,11 +375,20 @@ class NotificationsCountView(APIView):
             replies_qs = replies_qs.filter(created_at__gte=last_login)
         product_request_replies_new = replies_qs.count()
 
-        total = unread_messages + contact_requests_new + product_request_replies_new
+        # Chat unread total (messages in member rooms after last_read_at, excluding user's own messages)
+        chat_unread_total = 0
+        for membership in ChatRoomMembership.objects.filter(user=user):
+            chat_unread_total += ChatMessage.objects.filter(
+                room=membership.room,
+                created_at__gt=membership.last_read_at
+            ).exclude(sender=user).count()
+
+        total = unread_messages + contact_requests_new + product_request_replies_new + chat_unread_total
 
         return Response({
             'unread_messages': unread_messages,
             'new_contact_requests': contact_requests_new,
             'new_product_request_replies': product_request_replies_new,
+            'chat_unread_total': chat_unread_total,
             'total': total,
         })

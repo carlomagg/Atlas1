@@ -1,6 +1,7 @@
 from django.db import models
 from django.conf import settings
 from django.utils import timezone
+from django_countries.fields import CountryField
 
 class Message(models.Model):
     MESSAGE_STATUS = (
@@ -85,17 +86,39 @@ class ChatRoom(models.Model):
     Represents a chat room for agents from the same state
     """
     name = models.CharField(max_length=255)  # e.g. "Lagos Agents Chat Room"
-    state = models.CharField(max_length=100, unique=True)  # e.g. "Lagos"
+    country = CountryField(blank=True, null=True)
+    state = models.CharField(max_length=100)  # e.g. "Lagos"
     description = models.TextField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     is_active = models.BooleanField(default=True)
+    # New: allow a global/public room independent of country/state
+    is_public = models.BooleanField(default=False)
 
     def __str__(self):
         return f"{self.state} Agents Chat Room"
 
     class Meta:
         ordering = ['state']
+        unique_together = ('country', 'state')
+
+class ChatTopic(models.Model):
+    """
+    Forum-like topic within a chat room. Public room can have many topics.
+    """
+    room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='topics')
+    title = models.CharField(max_length=255)
+    description = models.TextField(blank=True, null=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='created_chat_topics')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    is_locked = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.title} ({self.room.name})"
 
 class ChatMessage(models.Model):
     """
@@ -103,7 +126,10 @@ class ChatMessage(models.Model):
     """
     room = models.ForeignKey(ChatRoom, on_delete=models.CASCADE, related_name='messages')
     sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='chat_messages')
-    content = models.TextField()
+    # Optional text; forum messages will be file-only via API validation
+    content = models.TextField(blank=True, null=True)
+    # Optional topic association for forum-like conversations
+    topic = models.ForeignKey('ChatTopic', on_delete=models.CASCADE, related_name='messages', null=True, blank=True)
     attachment = models.FileField(upload_to='chat_attachments/', blank=True, null=True)
     attachment_name = models.CharField(max_length=255, blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -131,4 +157,19 @@ class ChatRoomMembership(models.Model):
         ordering = ['joined_at']
 
     def __str__(self):
-        return f"{self.user} in {self.room}" 
+        return f"{self.user} in {self.room}"
+
+class ChatTopicMembership(models.Model):
+    """
+    Tracks which users have joined which topics (for notifications/visibility)
+    """
+    topic = models.ForeignKey(ChatTopic, on_delete=models.CASCADE, related_name='memberships')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='chat_topic_memberships')
+    joined_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('topic', 'user')
+        ordering = ['joined_at']
+
+    def __str__(self):
+        return f"{self.user} in topic {self.topic}"

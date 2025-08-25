@@ -5,7 +5,7 @@ from .views import (
     ChatRoomViewSet,
     ChatMessageViewSet,
     ChatRoomMembershipViewSet,
-    NotificationsCountView
+    NotificationsCountView,
 )
 
 router = DefaultRouter()

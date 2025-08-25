@@ -1,4 +1,10 @@
 from rest_framework import serializers
+from django.core.files.base import ContentFile
+from typing import Optional
+import base64
+import mimetypes
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 from .models import (
     Category,
     CategoryGroup,
@@ -10,6 +16,7 @@ from .models import (
     ProductMedia,
     ProductSpecification,
     ContactSellerRequest,
+    ContactSellerReply,
     ProductRequest,
     ProductRequestReply,
     ProductAdditionalFile
@@ -144,19 +151,55 @@ class ProductSpecificationSerializer(serializers.ModelSerializer):
 
 class ProductMediaSerializer(serializers.ModelSerializer):
     """Serializer for ProductMedia model"""
+    file_url = serializers.SerializerMethodField(read_only=True)
+    product = serializers.SerializerMethodField(read_only=True)
+    company = serializers.SerializerMethodField(read_only=True)
     class Meta:
         model = ProductMedia
-        fields = ['id', 'file', 'media_type', 'title', 'is_primary', 'created_at']
+        fields = [
+            'id', 'file', 'file_url', 'media_type', 'title', 'is_primary', 'created_at',
+            'product', 'company'
+        ]
         read_only_fields = ['created_at']
+
+    def get_file_url(self, obj):
+        try:
+            return obj.file.url if obj.file else None
+        except Exception:
+            return None
+
+    def get_product(self, obj):
+        p = getattr(obj, 'product', None)
+        if not p:
+            return None
+        return {
+            'id': p.id,
+            'title': getattr(p, 'title', None),
+            'slug': getattr(p, 'slug', None),
+            'status': getattr(p, 'status', None),
+            'is_active': getattr(p, 'is_active', None),
+        }
+
+    def get_company(self, obj):
+        p = getattr(obj, 'product', None)
+        seller = getattr(p, 'seller', None) if p else None
+        if not seller:
+            return None
+        return {
+            'id': seller.id,
+            'company_name': getattr(seller, 'company_name', None),
+            'atlas_id': getattr(seller, 'atlas_id', None),
+        }
 
 
 class ProductReviewSerializer(serializers.ModelSerializer):
     """Serializer for ProductReview model"""
     user_info = UserBasicSerializer(source='user', read_only=True)
+    user_full_name = serializers.CharField(source='user.full_name', read_only=True)
 
     class Meta:
         model = ProductReview
-        fields = ['id', 'rating', 'comment', 'user', 'user_info', 'created_at', 'updated_at']
+        fields = ['id', 'rating', 'comment', 'user', 'user_info', 'user_full_name', 'created_at', 'updated_at']
         read_only_fields = ['created_at', 'updated_at']
         extra_kwargs = {'user': {'write_only': True}}
 
@@ -450,13 +493,15 @@ class ProductApprovalSerializer(serializers.ModelSerializer):
 
 class ContactSellerRequestSerializer(serializers.ModelSerializer):
     """Serializer for contact seller form submissions"""
+    sender_details = UserBasicSerializer(source='sender', read_only=True)
     class Meta:
         model = ContactSellerRequest
         fields = [
             'id', 'product', 'quantity', 'unit_type',
-            'custom_unit', 'sourcing_details', 'created_at'
+            'custom_unit', 'sourcing_details', 'created_at',
+            'sender', 'sender_details'
         ]
-        read_only_fields = ['created_at']
+        read_only_fields = ['created_at', 'sender']
 
     def validate(self, data):
         # Validate that custom_unit is provided when unit_type is 'others'
@@ -472,45 +517,146 @@ class ContactSellerRequestSerializer(serializers.ModelSerializer):
         return super().create(validated_data)
 
 
+class ContactSellerReplySerializer(serializers.ModelSerializer):
+    sender_name = serializers.CharField(source='sender.get_full_name', read_only=True)
+    attachment_link = serializers.URLField(required=False, allow_blank=True, allow_null=True, write_only=True)
+    attachment_base64 = serializers.CharField(required=False, allow_blank=True, allow_null=True, write_only=True)
+    attachment_filename = serializers.CharField(required=False, allow_blank=True, allow_null=True, write_only=True)
+
+    class Meta:
+        model = ContactSellerReply
+        fields = [
+            'id', 'contact_request', 'sender', 'sender_name', 'message',
+            'attachment', 'attachment_link', 'attachment_base64', 'attachment_filename',
+            'created_at'
+        ]
+        read_only_fields = ['sender', 'created_at', 'contact_request']
+
+    def create(self, validated_data):
+        request = self.context.get('request')
+        # URL-based attachment
+        attachment_link = validated_data.pop('attachment_link', None)
+        if attachment_link and not validated_data.get('attachment'):
+            file_obj = self._download_from_url(attachment_link)
+            validated_data['attachment'] = file_obj
+        # Base64-based attachment
+        if not validated_data.get('attachment'):
+            b64 = validated_data.pop('attachment_base64', None)
+            fname = validated_data.pop('attachment_filename', None)
+            if b64:
+                file_obj = self._contentfile_from_base64(b64, fname)
+                validated_data['attachment'] = file_obj
+        validated_data['sender'] = request.user
+        return super().create(validated_data)
+
+    def _download_from_url(self, url: str) -> ContentFile:
+        parsed = urlparse(url)
+        if not parsed.scheme or not parsed.netloc:
+            raise serializers.ValidationError({'attachment_link': 'Invalid URL provided'})
+        try:
+            req = Request(url, headers={'User-Agent': 'Mozilla/5.0 (compatible; AtlasBackend/1.0)'})
+            with urlopen(req, timeout=20) as resp:
+                content = resp.read()
+                content_type = resp.headers.get('Content-Type')
+        except Exception as e:
+            raise serializers.ValidationError({'attachment_link': f'Could not download file: {e}'})
+
+        filename = parsed.path.split('/')[-1] or 'attachment'
+        if '.' not in filename and content_type:
+            ext = mimetypes.guess_extension(content_type.split(';')[0].strip())
+            if ext:
+                filename = f'{filename}{ext}'
+        return ContentFile(content, name=filename)
+
+    def _contentfile_from_base64(self, data: str, filename: Optional[str]) -> ContentFile:
+        try:
+            if ',' in data:
+                data = data.split(',', 1)[1]
+            file_bytes = base64.b64decode(data)
+        except Exception:
+            raise serializers.ValidationError({'attachment_base64': 'Invalid base64 data'})
+        name = filename or 'attachment'
+        return ContentFile(file_bytes, name=name)
+
 class ProductRequestReplySerializer(serializers.ModelSerializer):
     sender_name = serializers.CharField(source='sender.get_full_name', read_only=True)
     sender_business_name = serializers.CharField(source='sender.business_name', read_only=True)
+    attachment_link = serializers.URLField(required=False, allow_blank=True, allow_null=True, write_only=True)
+    is_read = serializers.BooleanField(read_only=True)
+    read_at = serializers.DateTimeField(read_only=True)
 
     class Meta:
         model = ProductRequestReply
         fields = [
             'id', 'product_request', 'sender', 'sender_name',
-            'sender_business_name', 'message', 'attachment',
-            'created_at'
+            'sender_business_name', 'message', 'attachment', 'attachment_link',
+            'created_at', 'is_read', 'read_at'
         ]
         read_only_fields = ['sender', 'created_at']
 
     def create(self, validated_data):
         request = self.context.get('request')
+        # Support URL-based attachment
+        attachment_link = validated_data.pop('attachment_link', None)
+        if attachment_link and not validated_data.get('attachment'):
+            file_obj = self._download_from_url(attachment_link)
+            validated_data['attachment'] = file_obj
         validated_data['sender'] = request.user
         return super().create(validated_data)
+
+    def _download_from_url(self, url: str) -> ContentFile:
+        parsed = urlparse(url)
+        if not parsed.scheme or not parsed.netloc:
+            raise serializers.ValidationError({'attachment_link': 'Invalid URL provided'})
+        try:
+            req = Request(url, headers={'User-Agent': 'Mozilla/5.0 (compatible; AtlasBackend/1.0)'})
+            with urlopen(req, timeout=20) as resp:
+                content = resp.read()
+                content_type = resp.headers.get('Content-Type')
+        except Exception as e:
+            raise serializers.ValidationError({'attachment_link': f'Could not download file: {e}'})
+
+        filename = parsed.path.split('/')[-1] or 'attachment'
+        if '.' not in filename and content_type:
+            ext = mimetypes.guess_extension(content_type.split(';')[0].strip())
+            if ext:
+                filename = f'{filename}{ext}'
+        return ContentFile(content, name=filename)
 
 class ProductRequestSerializer(serializers.ModelSerializer):
     replies = ProductRequestReplySerializer(many=True, read_only=True)
     category_name = serializers.CharField(source='category.name', read_only=True)
     created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
     created_by_business_name = serializers.CharField(source='created_by.business_name', read_only=True)
+    attachment_link = serializers.URLField(required=False, allow_blank=True, allow_null=True, write_only=True)
+    # Short API field mapping to model's category_text_input
+    category_text = serializers.CharField(source='category_text_input', required=False, allow_blank=True, allow_null=True)
+    # Base64 upload support (write-only)
+    attachment_base64 = serializers.CharField(required=False, allow_blank=True, allow_null=True, write_only=True)
+    attachment_filename = serializers.CharField(required=False, allow_blank=True, allow_null=True, write_only=True)
 
     class Meta:
         model = ProductRequest
         fields = [
-            'id', 'product_name', 'category', 'category_name',
+            'id', 'product_name', 'category', 'category_name', 'category_text',
             'country_text', 'state_text', 'local_government_text',
             'business_type', 'time_of_validity',
             'purchase_quantity', 'piece_unit', 'target_unit_price',
             'buying_frequency', 'max_budget',
             'only_paid_members', 'allow_all_members',
-            'is_buyer', 'is_supplier', 'details', 'attachment',
+            'is_buyer', 'is_supplier', 'details', 'attachment', 'attachment_link',
+            'attachment_base64', 'attachment_filename',
             'status', 'created_at', 'last_activity_at',
             'created_by', 'created_by_name', 'created_by_business_name',
             'replies'
         ]
         read_only_fields = ['created_by', 'status', 'created_at', 'last_activity_at']
+        extra_kwargs = {
+            'category': {
+                'required': False,
+                'allow_null': True,
+            }
+        }
 
     def validate(self, data):
         # Validate contact preferences
@@ -533,5 +679,36 @@ class ProductRequestSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         request = self.context.get('request')
+        # Support URL-based attachment
+        attachment_link = validated_data.pop('attachment_link', None)
+        if attachment_link and not validated_data.get('attachment'):
+            file_obj = self._download_from_url(attachment_link)
+            validated_data['attachment'] = file_obj
+        # Support Base64-based attachment
+        if not validated_data.get('attachment'):
+            b64 = validated_data.pop('attachment_base64', None)
+            fname = validated_data.pop('attachment_filename', None)
+            if b64:
+                file_obj = self._contentfile_from_base64(b64, fname)
+                validated_data['attachment'] = file_obj
         validated_data['created_by'] = request.user
         return super().create(validated_data) 
+
+    def _download_from_url(self, url: str) -> ContentFile:
+        parsed = urlparse(url)
+        if not parsed.scheme or not parsed.netloc:
+            raise serializers.ValidationError({'attachment_link': 'Invalid URL provided'})
+        try:
+            req = Request(url, headers={'User-Agent': 'Mozilla/5.0 (compatible; AtlasBackend/1.0)'})
+            with urlopen(req, timeout=20) as resp:
+                content = resp.read()
+                content_type = resp.headers.get('Content-Type')
+        except Exception as e:
+            raise serializers.ValidationError({'attachment_link': f'Could not download file: {e}'})
+
+        filename = parsed.path.split('/')[-1] or 'attachment'
+        if '.' not in filename and content_type:
+            ext = mimetypes.guess_extension(content_type.split(';')[0].strip())
+            if ext:
+                filename = f'{filename}{ext}'
+        return ContentFile(content, name=filename)

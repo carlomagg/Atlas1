@@ -23,7 +23,8 @@ from .views import (
     BusinessVerificationDashboardView,
     BusinessVerificationApplicationsDashboardView,
     # Charts and graphs for admin
-    AdminChartDataView
+    AdminChartDataView,
+    ProductRequestNotificationCountView
 )
 
 # DRF router for viewsets
@@ -66,4 +67,6 @@ urlpatterns = [
     
     # Chart data endpoints
     path('charts/', AdminChartDataView.as_view(), name='admin-charts'),
+    # Product request notification counts
+    path('product-requests/notification-counts/', ProductRequestNotificationCountView.as_view(), name='product-request-notification-counts'),
 ] 

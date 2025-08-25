@@ -22,7 +22,10 @@ from .models import (
     ProductReview,
     ProductMedia,
     ContactSellerRequest,
-    ProductRequest
+    ContactSellerReply,
+    ProductRequest,
+    ProductRequestReply,
+    ProductAdditionalFile
 )
 from .serializers import (
     CategorySerializer,
@@ -39,8 +42,10 @@ from .serializers import (
     ProductMediaSerializer,
     ProductApprovalSerializer,
     ContactSellerRequestSerializer,
+    ContactSellerReplySerializer,
     ProductRequestSerializer,
-    ProductRequestReplySerializer
+    ProductRequestReplySerializer,
+    ProductAdditionalFileSerializer
 )
 from django_filters.rest_framework import DjangoFilterBackend
 from messaging.models import Message
@@ -79,6 +84,9 @@ class IsOwnerOrAdmin(IsAuthenticated):
             return obj.seller == request.user
         elif hasattr(obj, 'user'):
             return obj.user == request.user
+        elif hasattr(obj, 'product') and hasattr(obj.product, 'seller'):
+            # For related objects like ProductMedia/ProductImage/ProductVideo/Brochure
+            return obj.product.seller == request.user
             
         return False
 
@@ -385,8 +393,9 @@ class ProductDetailView(generics.RetrieveAPIView):
         
         # Increment view count for the product (excluding seller views)
         if instance.seller != request.user:
-            instance.view_count += 1
+            instance.view_count = F('view_count') + 1
             instance.save(update_fields=['view_count'])
+            instance.refresh_from_db(fields=['view_count'])
             
         serializer = self.get_serializer(instance)
         return Response(serializer.data)
@@ -810,6 +819,39 @@ class ProductBrochureViewSet(viewsets.ModelViewSet):
         
         serializer.save(product=product)
 
+class ProductAdditionalFileViewSet(viewsets.ModelViewSet):
+    """
+    ViewSet for additional product files linked to specific text sections
+    (description, specification, production_capacity, packaging_delivery, benefits, others,
+    customer_feedback, questions_answers)
+    """
+    queryset = ProductAdditionalFile.objects.all()
+    serializer_class = ProductAdditionalFileSerializer
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def get_permissions(self):
+        if self.action in ['list', 'retrieve']:
+            self.permission_classes = [IsAuthenticated]
+        else:
+            self.permission_classes = [IsOwnerOrAdmin]
+        return super().get_permissions()
+
+    def get_queryset(self):
+        if 'product_pk' in self.kwargs:
+            return ProductAdditionalFile.objects.filter(product_id=self.kwargs['product_pk'])
+        return ProductAdditionalFile.objects.all()
+
+    def perform_create(self, serializer):
+        product = get_object_or_404(Product, id=self.kwargs['product_pk'])
+        # Only admin or product seller can add
+        if not self.request.user.is_admin and product.seller != self.request.user:
+            return Response(
+                {"detail": "You do not have permission to add files to this product."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        serializer.save(product=product)
+
 
 class ProductReviewViewSet(viewsets.ModelViewSet):
     """
@@ -834,19 +876,13 @@ class ProductReviewViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         product = get_object_or_404(Product, id=self.kwargs['product_pk'])
         
-        # Check if user has already reviewed this product
-        if ProductReview.objects.filter(product=product, user=self.request.user).exists():
-            return Response(
-                {"detail": "You have already reviewed this product."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
         # Users cannot review their own products
         if product.seller == self.request.user:
-            return Response(
-                {"detail": "You cannot review your own product."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            from rest_framework import serializers as drf_serializers
+            raise drf_serializers.ValidationError({
+                "detail": "You cannot review your own product.",
+                "product_id": product.id
+            })
         
         serializer.save(product=product, user=self.request.user)
 
@@ -1538,6 +1574,7 @@ class ContactSellerRequestViewSet(viewsets.ModelViewSet):
     """
     serializer_class = ContactSellerRequestSerializer
     permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
     
     def get_queryset(self):
         """
@@ -1613,6 +1650,49 @@ Sourcing Details: {contact_request.sourcing_details}
             
         return response 
 
+    @action(detail=True, methods=['get'])
+    def replies(self, request, pk=None):
+        """List all replies for a contact seller request (ordered ascending)."""
+        contact_request = self.get_object()
+        qs = contact_request.replies.order_by('created_at')
+        serializer = ContactSellerReplySerializer(qs, many=True)
+        return Response(serializer.data)
+
+    @action(detail=True, methods=['post'])
+    def reply(self, request, pk=None):
+        """Create a reply for a contact seller request. Supports attachment, attachment_link, and base64."""
+        contact_request = self.get_object()
+
+        # Permission: only participants (seller or original sender) can reply
+        user = request.user
+        if user != contact_request.sender and user != contact_request.product.seller and not getattr(user, 'is_admin', False):
+            return Response({"detail": "You are not allowed to reply to this request."}, status=status.HTTP_403_FORBIDDEN)
+
+        serializer = ContactSellerReplySerializer(data=request.data, context={'request': request})
+        if serializer.is_valid():
+            serializer.save(contact_request=contact_request, sender=user)
+
+            # Optional: send inbox notification via messaging
+            try:
+                from messaging.models import Message
+                recipient = contact_request.product.seller if user == contact_request.sender else contact_request.sender
+                msg_kwargs = {
+                    'sender': user,
+                    'recipient': recipient,
+                    'subject': f"Contact request reply: {contact_request.product.title}",
+                    'body': request.data.get('message', '')
+                }
+                # Attach uploaded file if present in multipart
+                if 'attachment' in request.FILES:
+                    msg_kwargs['attachment'] = request.FILES['attachment']
+                    msg_kwargs['attachment_name'] = request.FILES['attachment'].name
+                Message.objects.create(**msg_kwargs)
+            except Exception:
+                pass
+
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
 
 class ProductRequestViewSet(viewsets.ModelViewSet):
     serializer_class = ProductRequestSerializer
@@ -1634,6 +1714,43 @@ class ProductRequestViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
+
+    @action(detail=False, methods=['GET'], permission_classes=[AllowAny])
+    def notification_counts(self, request):
+        """Public endpoint: counts of product requests by status.
+
+        Respects basic filters similar to the viewset's filterset_fields:
+        - business_type, category, is_buyer, is_supplier
+        If a specific status filter is provided, it will filter the base queryset
+        for total_active as well, otherwise total_active excludes CLOSED/EXPIRED by default.
+        """
+        qs = ProductRequest.objects.all()
+
+        # Apply simple filters from query params
+        params = request.query_params
+        if 'business_type' in params:
+            qs = qs.filter(business_type=params.get('business_type'))
+        if 'category' in params:
+            qs = qs.filter(category=params.get('category'))
+        if 'is_buyer' in params:
+            val = params.get('is_buyer')
+            qs = qs.filter(is_buyer=(val.lower() == 'true'))
+        if 'is_supplier' in params:
+            val = params.get('is_supplier')
+            qs = qs.filter(is_supplier=(val.lower() == 'true'))
+
+        # If a status is passed, narrow base queryset; else keep default behavior
+        status_param = params.get('status')
+        base_qs = qs.filter(status=status_param) if status_param else qs
+
+        counts = {
+            'total_active': base_qs.exclude(status__in=['CLOSED', 'EXPIRED']).count(),
+            'active': qs.filter(status='ACTIVE').count(),
+            'in_progress': qs.filter(status='IN_PROGRESS').count(),
+            'closed': qs.filter(status='CLOSED').count(),
+            'expired': qs.filter(status='EXPIRED').count(),
+        }
+        return Response(counts)
 
     @action(detail=True, methods=['post'])
     def close(self, request, pk=None):
@@ -1700,3 +1817,64 @@ class ProductRequestViewSet(viewsets.ModelViewSet):
             
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST) 
+
+    @action(detail=True, methods=['post'])
+    def mark_reply_read(self, request, pk=None):
+        """Mark a specific reply on this product request as read (creator only)."""
+        product_request = self.get_object()
+        if product_request.created_by != request.user:
+            return Response({"detail": "Only the creator can mark replies as read."}, status=status.HTTP_403_FORBIDDEN)
+
+        reply_id = request.data.get('reply_id')
+        if not reply_id:
+            return Response({"detail": "reply_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            reply = ProductRequestReply.objects.get(id=reply_id, product_request=product_request)
+        except ProductRequestReply.DoesNotExist:
+            return Response({"detail": "Reply not found for this request"}, status=status.HTTP_404_NOT_FOUND)
+
+        reply.mark_as_read()
+        return Response({"status": "reply marked as read", "reply_id": reply.id})
+
+    @action(detail=True, methods=['post'])
+    def mark_reply_unread(self, request, pk=None):
+        """Mark a specific reply on this product request as unread (creator only)."""
+        product_request = self.get_object()
+        if product_request.created_by != request.user:
+            return Response({"detail": "Only the creator can mark replies as unread."}, status=status.HTTP_403_FORBIDDEN)
+
+        reply_id = request.data.get('reply_id')
+        if not reply_id:
+            return Response({"detail": "reply_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            reply = ProductRequestReply.objects.get(id=reply_id, product_request=product_request)
+        except ProductRequestReply.DoesNotExist:
+            return Response({"detail": "Reply not found for this request"}, status=status.HTTP_404_NOT_FOUND)
+
+        reply.mark_as_unread()
+        return Response({"status": "reply marked as unread", "reply_id": reply.id})
+
+    @action(detail=True, methods=['post'])
+    def mark_all_replies_read(self, request, pk=None):
+        """Mark all replies on this product request as read (creator only)."""
+        product_request = self.get_object()
+        if product_request.created_by != request.user:
+            return Response({"detail": "Only the creator can mark replies as read."}, status=status.HTTP_403_FORBIDDEN)
+
+        qs = product_request.replies.filter(is_read=False)
+        updated = 0
+        for r in qs:
+            r.mark_as_read()
+            updated += 1
+        return Response({"status": "ok", "updated": updated})
+
+    @action(detail=False, methods=['get'])
+    def unread_count(self, request):
+        """Return total unread product request replies for the authenticated user."""
+        count = ProductRequestReply.objects.filter(
+            product_request__created_by=request.user,
+            is_read=False
+        ).count()
+        return Response({"unread_replies": count})

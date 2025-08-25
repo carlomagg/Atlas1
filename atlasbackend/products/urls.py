@@ -19,6 +19,7 @@ products_router.register(r'brochures', views.ProductBrochureViewSet, basename='p
 products_router.register(r'reviews', views.ProductReviewViewSet, basename='product-reviews')
 # The unified media endpoint (preferred approach)
 products_router.register(r'media', views.ProductMediaViewSet, basename='product-media')
+products_router.register(r'additional-files', views.ProductAdditionalFileViewSet, basename='product-additional-files')
 
 # Nested routes for category groups
 category_groups_router = NestedDefaultRouter(router, r'category-groups', lookup='category_group')
@@ -55,6 +56,15 @@ urlpatterns = [
         'delete': 'destroy'
     }), name='product-media-detail'),
     path('<int:product_pk>/media/<int:pk>/set_primary/', views.ProductMediaViewSet.as_view({'post': 'set_primary'}), name='product-media-set-primary'),
+
+    # Additional files endpoints (section files)
+    path('<int:product_pk>/additional-files/', views.ProductAdditionalFileViewSet.as_view({'get': 'list', 'post': 'create'}), name='product-additional-files-list'),
+    path('<int:product_pk>/additional-files/<int:pk>/', views.ProductAdditionalFileViewSet.as_view({
+        'get': 'retrieve',
+        'put': 'update',
+        'patch': 'partial_update',
+        'delete': 'destroy'
+    }), name='product-additional-files-detail'),
     
     # Direct access to ProductViewSet actions 
     path('my-products/', views.ProductViewSet.as_view({'get': 'my_products'}), name='my-products'),

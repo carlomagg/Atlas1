@@ -54,6 +54,7 @@ class User(AbstractUser):
         ('PRIVATE', 'Do not allow company info or contact details to be viewed'),
     ]
 
+    # We authenticate with email but still keep username for compatibility
     email = models.EmailField(unique=True)
     title = models.CharField(max_length=4, choices=TITLE_CHOICES)
     full_name = models.CharField(max_length=255)
@@ -112,10 +113,37 @@ class User(AbstractUser):
     position = models.CharField(max_length=100, null=True, blank=True)
 
     USERNAME_FIELD = 'email'
-    REQUIRED_FIELDS = ['username', 'full_name']
+    # Do not require username since we don't use it for authentication
+    REQUIRED_FIELDS = ['full_name']
 
     def __str__(self):
         return self.email
+
+    def save(self, *args, **kwargs):
+        """
+        Ensure promoted admins can access the Django admin and API admin-only views
+        by automatically marking them as staff.
+        """
+        if self.is_admin and not self.is_staff:
+            self.is_staff = True
+        super().save(*args, **kwargs)
+
+    def has_perm(self, perm, obj=None):
+        """
+        Grant full permissions when the user is a superuser or a promoted admin.
+        This makes is_admin behave like is_superuser for permission checks.
+        """
+        if self.is_superuser or self.is_admin:
+            return True
+        return super().has_perm(perm, obj=obj)
+
+    def has_module_perms(self, app_label):
+        """
+        Allow access to any app when the user is a superuser or a promoted admin.
+        """
+        if self.is_superuser or self.is_admin:
+            return True
+        return super().has_module_perms(app_label)
 
 class AgentApplication(models.Model):
     """

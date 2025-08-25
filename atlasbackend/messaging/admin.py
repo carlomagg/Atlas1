@@ -1,5 +1,12 @@
 from django.contrib import admin
-from .models import Message, ChatRoom, ChatMessage, ChatRoomMembership
+from .models import (
+    Message,
+    ChatRoom,
+    ChatMessage,
+    ChatRoomMembership,
+    ChatTopic,
+    ChatTopicMembership,
+)
 
 @admin.register(Message)
 class MessageAdmin(admin.ModelAdmin):
@@ -55,3 +62,10 @@ class ChatRoomMembershipAdmin(admin.ModelAdmin):
     def unmute_members(self, request, queryset):
         queryset.update(is_muted=False)
     unmute_members.short_description = "Unmute selected members" 
+
+@admin.register(ChatTopicMembership)
+class ChatTopicMembershipAdmin(admin.ModelAdmin):
+    list_display = ("user", "topic", "joined_at")
+    list_filter = ("joined_at",)
+    search_fields = ("user__email", "topic__title")
+    date_hierarchy = "joined_at"

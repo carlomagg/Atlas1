@@ -359,9 +359,9 @@ class CustomUserAdmin(BaseUserAdmin):
     form = UserChangeForm
     add_form = UserCreationForm
 
-    list_display = ('email', 'atlas_id', 'full_name', 'referral_code', 'is_admin', 'is_agent', 'is_agent_active', 
+    list_display = ('email', 'atlas_id', 'full_name', 'state', 'referral_code', 'is_admin', 'is_agent', 'is_agent_active', 
                    'business_verification_status', 'referral_link_status', 'total_earnings', 'is_active', 'is_staff')
-    list_filter = ('is_admin', 'is_agent', 'is_agent_active', 'business_verification_status', 'referral_link_active', 'country', 
+    list_filter = ('is_admin', 'is_agent', 'is_agent_active', 'business_verification_status', 'referral_link_active', 'country', 'state',
                   'is_active', 'is_staff')
     search_fields = ('email', 'atlas_id', 'full_name', 'phone_number')
     ordering = ('email',)
@@ -369,7 +369,7 @@ class CustomUserAdmin(BaseUserAdmin):
 
     fieldsets = (
         ('User Information', {
-            'fields': ('email', 'password', 'atlas_id', 'full_name', 'phone_number', 'country', 'profile_image')
+            'fields': ('email', 'password', 'atlas_id', 'full_name', 'phone_number', 'country', 'state', 'profile_image')
         }),
         ('Admin Status', {
             'fields': ('is_admin',),
@@ -405,7 +405,7 @@ class CustomUserAdmin(BaseUserAdmin):
     add_fieldsets = (
         (None, {
             'classes': ('wide',),
-            'fields': ('email', 'full_name', 'password1', 'password2', 'is_agent', 'country', 'profile_image'),
+            'fields': ('email', 'full_name', 'password1', 'password2', 'is_agent', 'country', 'state', 'profile_image'),
         }),
     )
 

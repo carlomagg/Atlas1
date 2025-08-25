@@ -26,6 +26,7 @@ from .permissions import IsAdmin, HasAdminPermission, HasSpecificPermission
 from accounts.models import PreRegistration, AgentApplication, BusinessVerification
 from accounts.views import generate_otp, send_otp_email
 from accounts.serializers import UserSerializer, AdminUserSerializer, DetailedAgentSerializer, BusinessVerificationDetailSerializer, BusinessVerificationListSerializer
+from products.models import ProductRequest
 
 User = get_user_model()
 
@@ -571,6 +572,28 @@ class BusinessVerificationApplicationsDashboardView(APIView):
             'rejected_verifications': rejected_verifications,
             'recent_verifications': serializer.data
         })
+
+
+class ProductRequestNotificationCountView(APIView):
+    """
+    API endpoint to return counts for Product Requests to power admin notification badges.
+    Returns total active and per-status counts.
+    """
+    permission_classes = [IsAdmin]
+
+    def get(self, request):
+        # Active = not CLOSED or EXPIRED
+        active_qs = ProductRequest.objects.exclude(status__in=['CLOSED', 'EXPIRED'])
+
+        counts = {
+            'total_active': active_qs.count(),
+            'active': ProductRequest.objects.filter(status='ACTIVE').count(),
+            'in_progress': ProductRequest.objects.filter(status='IN_PROGRESS').count(),
+            'closed': ProductRequest.objects.filter(status='CLOSED').count(),
+            'expired': ProductRequest.objects.filter(status='EXPIRED').count(),
+        }
+
+        return Response(counts)
 
 
 class AdminChartDataView(APIView):

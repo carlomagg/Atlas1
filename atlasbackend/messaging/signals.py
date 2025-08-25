@@ -2,7 +2,7 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from .models import ChatRoom, ChatRoomMembership
+from .models import ChatRoom, ChatRoomMembership, ChatMessage
 
 User = get_user_model()
 
@@ -36,4 +36,25 @@ def handle_agent_state_chat_room(sender, instance, created, **kwargs):
         user=instance
     ).exclude(
         room=chat_room
-    ).delete() 
+    ).delete()
+
+@receiver(post_save, sender=ChatRoomMembership)
+def announce_membership_join(sender, instance: ChatRoomMembership, created: bool, **kwargs):
+    """When a membership is created, post a join message to the room.
+
+    Avoid creating duplicates on updates. Do not create a message if this is an
+    update event. No attachments; mark as admin broadcast for emphasis in UI.
+    """
+    if not created:
+        return
+
+    try:
+        ChatMessage.objects.create(
+            room=instance.room,
+            sender=instance.user,
+            content=f"{instance.user.full_name or instance.user.email} joined the room",
+            is_admin_broadcast=False,
+        )
+    except Exception:
+        # Silently ignore to avoid breaking user save flow
+        pass

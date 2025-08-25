@@ -24,6 +24,9 @@ class UserCreationForm(forms.ModelForm):
         # Save the provided password in hashed format
         user = super().save(commit=False)
         user.set_password(self.cleaned_data["password1"])
+        # Ensure username is set for AbstractUser uniqueness constraint
+        if not getattr(user, 'username', None):
+            user.username = user.email
         # Optionally set referral code when creating from admin
         if 'referral_code' in self.cleaned_data and self.cleaned_data.get('referral_code'):
             user.referral_code = self.cleaned_data.get('referral_code')

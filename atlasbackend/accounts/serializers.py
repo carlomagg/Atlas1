@@ -62,12 +62,13 @@ class CompleteRegistrationSerializer(CountryFieldMixin, serializers.ModelSeriali
     class Meta:
         model = User
         fields = ('email', 'password', 'confirm_password', 'title', 'full_name', 
-                 'company_name', 'country', 'phone_number', 'business_type', 'referral_code')
+                 'company_name', 'country', 'state', 'phone_number', 'business_type', 'referral_code')
         extra_kwargs = {
             'title': {'required': True},
             'full_name': {'required': True},
             'company_name': {'required': True},
             'country': {'required': True},
+            'state': {'required': False, 'allow_blank': True, 'allow_null': True},
             'business_type': {'required': True},
         }
 
@@ -174,7 +175,7 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ('id', 'email', 'atlas_id', 'title', 'full_name', 'company_name', 
-                  'country', 'phone_number', 'business_type', 'is_email_verified',
+                  'country', 'state', 'phone_number', 'business_type', 'is_email_verified',
                   'is_active', 'date_joined', 'last_login', 'is_agent', 'is_agent_active',
                   'agent_approved_at', 'business_verification_status', 'business_verified_at',
                   'profile_image', 'profile_image_url', 'website', 'member_status', 'backup_email', 
@@ -315,7 +316,7 @@ class UpdateUserSerializer(UserSerializer):
     Serializer for updating user profile information.
     """
     class Meta(UserSerializer.Meta):
-        fields = ('title', 'full_name', 'company_name', 'country', 'phone_number', 
+        fields = ('title', 'full_name', 'company_name', 'country', 'state', 'phone_number', 
                  'business_type', 'profile_image', 'website', 'backup_email', 'alternative_email',
                  'department', 'social_media_contact', 'position')
         read_only_fields = ()

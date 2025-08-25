@@ -3,7 +3,7 @@ from rest_framework import viewsets, status, filters
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django.contrib.auth import get_user_model
 from django.db.models import Q, Count, Case, When, IntegerField
 from .models import Message
@@ -13,7 +13,7 @@ User = get_user_model()
 
 class MessageViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated]
-    parser_classes = (MultiPartParser, FormParser)
+    parser_classes = (MultiPartParser, FormParser, JSONParser)
     filterset_fields = ['status', 'is_spam']
     search_fields = ['subject', 'body', 'recipient_name', 'recipient_email', 'recipient_atlas_id']
     ordering_fields = ['created_at', 'updated_at']
@@ -114,7 +114,9 @@ class MessageViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         message = self.get_object()
-        message.soft_delete()
+        # Perform a hard delete so the message is removed from the database
+        # and does not appear in Django admin.
+        message.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
         
     @action(detail=False, methods=['get'])
