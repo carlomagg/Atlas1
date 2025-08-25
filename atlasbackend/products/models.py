@@ -325,7 +325,7 @@ class ContactSellerReply(models.Model):
     contact_request = models.ForeignKey(ContactSellerRequest, on_delete=models.CASCADE, related_name='replies')
     sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_contact_replies')
     message = models.TextField()
-    attachment = models.FileField(upload_to='contact_seller_replies/', null=True, blank=True)
+    attachment = models.FileField(upload_to='contact_seller_replies/', storage=RawMediaCloudinaryStorage(), null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -397,7 +397,7 @@ class ProductRequest(models.Model):
     
     # Details and Files
     details = models.TextField()
-    attachment = models.FileField(upload_to='product_requests/', null=True, blank=True)
+    attachment = models.FileField(upload_to='product_requests/', storage=RawMediaCloudinaryStorage(), null=True, blank=True)
     
     # Request Status Management
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='ACTIVE')
@@ -428,7 +428,7 @@ class ProductRequestReply(models.Model):
     product_request = models.ForeignKey(ProductRequest, on_delete=models.CASCADE, related_name='replies')
     sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_request_replies')
     message = models.TextField()
-    attachment = models.FileField(upload_to='product_request_replies/', null=True, blank=True)
+    attachment = models.FileField(upload_to='product_request_replies/', storage=RawMediaCloudinaryStorage(), null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     # Read tracking for the recipient (the product_request creator)
     is_read = models.BooleanField(default=False)

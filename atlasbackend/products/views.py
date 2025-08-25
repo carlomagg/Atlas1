@@ -10,6 +10,7 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 import json
 import base64
 from django.core.files.base import ContentFile
+import logging
 from rest_framework.pagination import PageNumberPagination
 
 from .models import (
@@ -1771,12 +1772,16 @@ class ProductRequestViewSet(viewsets.ModelViewSet):
     def reply(self, request, pk=None):
         product_request = self.get_object()
         
-        # Check if user can reply (premium member check)
-        if product_request.only_paid_members and not request.user.is_premium:
-            return Response(
-                {"detail": "Only premium members can reply to this request"},
-                status=status.HTTP_403_FORBIDDEN
-            )
+        # Check if user can reply (membership gates)
+        # If allow_all_members is True, anyone can reply regardless of membership.
+        # Otherwise, block basic members when only_paid_members is True.
+        if not getattr(product_request, 'allow_all_members', True):
+            if getattr(product_request, 'only_paid_members', False):
+                if getattr(request.user, 'member_status', 'MEMBER') == 'MEMBER':
+                    return Response(
+                        {"detail": "Only premium members can reply to this request"},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
             
         # Don't allow replies to closed/expired requests
         if product_request.status in ['CLOSED', 'EXPIRED']:
@@ -1798,22 +1803,7 @@ class ProductRequestViewSet(viewsets.ModelViewSet):
             
             # Mark request as in progress when first reply is received
             product_request.mark_in_progress()
-            
-            # Get message data based on request content type
-            message_data = {
-                'sender': request.user,
-                'recipient': product_request.created_by,
-                'subject': f"New reply to your request: {product_request.product_name}",
-                'body': request.data.get('message', ''),
-            }
-            
-            # Add attachment if present
-            if 'attachment' in request.FILES:
-                message_data['attachment'] = request.FILES['attachment']
-                message_data['attachment_name'] = request.FILES['attachment'].name
-            
-            # Create notification message
-            Message.objects.create(**message_data)
+            # Inbox message creation is now handled inside ProductRequestReplySerializer.create()
             
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST) 

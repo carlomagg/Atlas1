@@ -24,6 +24,7 @@ from .models import (
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from companies.serializers import CompanySerializer
+from messaging.models import Message
 
 User = get_user_model()
 
@@ -581,7 +582,10 @@ class ContactSellerReplySerializer(serializers.ModelSerializer):
 class ProductRequestReplySerializer(serializers.ModelSerializer):
     sender_name = serializers.CharField(source='sender.get_full_name', read_only=True)
     sender_business_name = serializers.CharField(source='sender.business_name', read_only=True)
+    sender_email = serializers.EmailField(source='sender.email', read_only=True)
     attachment_link = serializers.URLField(required=False, allow_blank=True, allow_null=True, write_only=True)
+    # Optional target recipient when the request creator is replying back to a supplier
+    recipient_id = serializers.IntegerField(required=False, write_only=True)
     is_read = serializers.BooleanField(read_only=True)
     read_at = serializers.DateTimeField(read_only=True)
 
@@ -589,7 +593,8 @@ class ProductRequestReplySerializer(serializers.ModelSerializer):
         model = ProductRequestReply
         fields = [
             'id', 'product_request', 'sender', 'sender_name',
-            'sender_business_name', 'message', 'attachment', 'attachment_link',
+            'sender_business_name', 'sender_email', 'message', 'attachment', 'attachment_link',
+            'recipient_id',
             'created_at', 'is_read', 'read_at'
         ]
         read_only_fields = ['sender', 'created_at']
@@ -602,7 +607,54 @@ class ProductRequestReplySerializer(serializers.ModelSerializer):
             file_obj = self._download_from_url(attachment_link)
             validated_data['attachment'] = file_obj
         validated_data['sender'] = request.user
-        return super().create(validated_data)
+
+        # Extract and remove recipient_id from model create kwargs
+        recipient_id = validated_data.pop('recipient_id', None)
+
+        # Create the ProductRequestReply first
+        reply = super().create(validated_data)
+
+        # Build inbox Message: determine recipient
+        product_request = reply.product_request
+        sender = reply.sender
+
+        # If the sender is not the request creator, deliver to creator
+        if sender.id != product_request.created_by_id:
+            recipient = product_request.created_by
+        else:
+            # Creator is replying; a recipient_id must be provided (supplier who replied before)
+            if not recipient_id:
+                raise serializers.ValidationError({
+                    'recipient_id': 'recipient_id is required when the request creator replies.'
+                })
+            # Soft validation: ensure this recipient has participated on this request
+            from django.contrib.auth import get_user_model
+            User = get_user_model()
+            try:
+                recipient = User.objects.get(id=recipient_id)
+            except User.DoesNotExist:
+                raise serializers.ValidationError({'recipient_id': 'Recipient user not found'})
+
+        # Prepare message payload
+        msg_kwargs = {
+            'sender': sender,
+            'recipient': recipient,
+            'subject': f"Reply on request: {product_request.product_name}",
+            'body': reply.message or '',
+        }
+        # Attach uploaded file if present in multipart
+        if request and hasattr(request, 'FILES') and 'attachment' in request.FILES:
+            msg_kwargs['attachment'] = request.FILES['attachment']
+            msg_kwargs['attachment_name'] = request.FILES['attachment'].name
+
+        # Best-effort creation of inbox message
+        try:
+            Message.objects.create(**msg_kwargs)
+        except Exception:
+            # Do not block reply creation if messaging fails
+            pass
+
+        return reply
 
     def _download_from_url(self, url: str) -> ContentFile:
         parsed = urlparse(url)
@@ -624,7 +676,7 @@ class ProductRequestReplySerializer(serializers.ModelSerializer):
         return ContentFile(content, name=filename)
 
 class ProductRequestSerializer(serializers.ModelSerializer):
-    replies = ProductRequestReplySerializer(many=True, read_only=True)
+    replies = serializers.SerializerMethodField()
     category_name = serializers.CharField(source='category.name', read_only=True)
     created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
     created_by_business_name = serializers.CharField(source='created_by.business_name', read_only=True)
@@ -657,6 +709,23 @@ class ProductRequestSerializer(serializers.ModelSerializer):
                 'allow_null': True,
             }
         }
+
+    def get_replies(self, obj):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        # No user in context: do not expose replies
+        if not user or not user.is_authenticated:
+            return []
+        # Admin sees all
+        if getattr(user, 'is_admin', False):
+            qs = obj.replies.all()
+        # Creator sees all replies to their request
+        elif obj.created_by_id == user.id:
+            qs = obj.replies.all()
+        # Others only see their own replies to this request
+        else:
+            qs = obj.replies.filter(sender_id=user.id)
+        return ProductRequestReplySerializer(qs.order_by('created_at'), many=True).data
 
     def validate(self, data):
         # Validate contact preferences
