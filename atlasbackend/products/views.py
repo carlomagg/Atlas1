@@ -3,7 +3,7 @@ from rest_framework.decorators import action, api_view, parser_classes, permissi
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, IsAdminUser, AllowAny
 from django.shortcuts import get_object_or_404
-from django.db.models import Q, F, Value, IntegerField, OuterRef, Subquery, Case, When
+from django.db.models import Q, F, Value, IntegerField, OuterRef, Subquery, Case, When, Avg, Max, Count
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
@@ -246,24 +246,28 @@ class ProductListView(generics.ListAPIView):
     filterset_fields = ['category', 'seller', 'is_featured']
     ordering_fields = ['created_at', 'updated_at', 'view_count']
     ordering = ['-created_at']
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
     pagination_class = CustomPagination
     
     def get_queryset(self):
         """
         Filter products based on user role:
         - Admin users can see all products
-        - Regular users can see their own products (including pending/rejected) and all approved products
+        - Authenticated users can see their own products (including pending/rejected) and all approved products
+        - Guest users can only see approved products
         """
         user = self.request.user
         
         # Base visibility
-        if user.is_admin:
+        if user.is_authenticated and user.is_admin:
             base_qs = Product.objects.all()
-        else:
+        elif user.is_authenticated:
             base_qs = Product.objects.filter(
                 Q(seller=user) | Q(status='APPROVED')
             )
+        else:
+            # Guest users can only see approved products
+            base_qs = Product.objects.filter(status='APPROVED')
 
         # Active subscription for the product's seller
         active_sub_qs = Subscription.objects.filter(
@@ -277,7 +281,7 @@ class ProductListView(generics.ListAPIView):
             package_name=Subquery(active_sub_qs.values('package__name')[:1])
         )
 
-        # Map package name to boost priority
+        # Map package name to boost priority and add rating annotations
         qs = qs.annotate(
             seller_boost=Case(
                 When(package_name='Premium', then=Value(30)),
@@ -285,7 +289,10 @@ class ProductListView(generics.ListAPIView):
                 When(package_name='Gold', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
-            )
+            ),
+            avg_rating=Avg('reviews__rating'),
+            max_rating=Max('reviews__rating'),
+            review_count=Count('reviews')
         ).order_by('-seller_boost', '-is_featured', '-created_at')
 
         return qs
@@ -328,7 +335,10 @@ class GlobalProductSearchView(generics.ListAPIView):
                 When(package_name='Gold', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
-            )
+            ),
+            avg_rating=Avg('reviews__rating'),
+            max_rating=Max('reviews__rating'),
+            review_count=Count('reviews')
         ).order_by('-seller_boost', '-is_featured', '-created_at')
 
         # Apply filters
@@ -367,33 +377,42 @@ class ProductDetailView(generics.RetrieveAPIView):
     """
     queryset = Product.objects.all()
     serializer_class = ProductDetailSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]
     lookup_field = 'slug'
     
     def get_queryset(self):
         """
         Filter products based on user role:
         - Admin users can see all products
-        - Regular users can see their own products (including pending/rejected) and all approved products
+        - Authenticated users can see their own products (including pending/rejected) and all approved products
+        - Guest users can only see approved products
         """
         user = self.request.user
         
-        if user.is_admin:
+        if user.is_authenticated and user.is_admin:
             # Admins can see all products
             return Product.objects.all()
-        
-        # For non-admin users, show:
-        # 1. Their own products (regardless of status)
-        # 2. All approved products
-        return Product.objects.filter(
-            Q(seller=user) | Q(status='APPROVED')
-        )
+        elif user.is_authenticated:
+            # For authenticated users, show:
+            # 1. Their own products (regardless of status)
+            # 2. All approved products
+            return Product.objects.filter(
+                Q(seller=user) | Q(status='APPROVED')
+            )
+        else:
+            # Guest users can only see approved products
+            return Product.objects.filter(status='APPROVED')
     
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
         
-        # Increment view count for the product (excluding seller views)
-        if instance.seller != request.user:
+        # Increment view count for the product (excluding seller views and guest views)
+        if request.user.is_authenticated and instance.seller != request.user:
+            instance.view_count = F('view_count') + 1
+            instance.save(update_fields=['view_count'])
+            instance.refresh_from_db(fields=['view_count'])
+        elif not request.user.is_authenticated:
+            # Still increment view count for guest users, but don't exclude any user
             instance.view_count = F('view_count') + 1
             instance.save(update_fields=['view_count'])
             instance.refresh_from_db(fields=['view_count'])
@@ -466,14 +485,17 @@ class ProductViewSet(viewsets.ModelViewSet):
     
     def get_permissions(self):
         """
-        Only authenticated users can list and retrieve
-        Only the creator or admin can edit or delete
+        Guest users can list and retrieve products
+        Only authenticated users can create, edit or delete
         """
-        if self.action in ['list', 'retrieve', 'featured', 'my_products']:
-            # Any authenticated user can list and view products
+        if self.action in ['list', 'retrieve', 'featured', 'top_ranking']:
+            # Anyone (including guests) can list and view products
+            self.permission_classes = [AllowAny]
+        elif self.action in ['my_products']:
+            # Only authenticated users can view their own products
             self.permission_classes = [IsAuthenticated]
         else:
-            # Only the owner or admin can edit, update, delete
+            # Only the owner or admin can create, edit, update, delete
             self.permission_classes = [IsOwnerOrAdmin]
         return super().get_permissions()
     
@@ -490,18 +512,21 @@ class ProductViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         """
         Global visibility + global boost ordering.
-        Admins see all. Others see own + approved.
+        Admins see all. Authenticated users see own + approved. Guests see only approved.
         Ordered by: -seller_boost (by subscription), -is_featured, -created_at
         """
         user = self.request.user
 
         # Base visibility
-        if user.is_admin:
+        if user.is_authenticated and user.is_admin:
             base_qs = Product.objects.all()
-        else:
+        elif user.is_authenticated:
             base_qs = Product.objects.filter(
                 Q(seller=user) | Q(status='APPROVED')
             )
+        else:
+            # Guest users can only see approved products
+            base_qs = Product.objects.filter(status='APPROVED')
 
         # Active subscription for the product's seller
         active_sub_qs = Subscription.objects.filter(
@@ -520,7 +545,10 @@ class ProductViewSet(viewsets.ModelViewSet):
                 When(package_name='Gold', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
-            )
+            ),
+            avg_rating=Avg('reviews__rating'),
+            max_rating=Max('reviews__rating'),
+            review_count=Count('reviews')
         ).order_by('-seller_boost', '-is_featured', '-created_at')
 
         return qs
@@ -539,28 +567,40 @@ class ProductViewSet(viewsets.ModelViewSet):
                 
                 # Then check if the user should be able to see it
                 user = request.user
-                is_admin = getattr(user, 'is_admin', False)
-                is_seller = (product.seller == user)
+                is_admin = getattr(user, 'is_admin', False) if user.is_authenticated else False
+                is_seller = (product.seller == user) if user.is_authenticated else False
                 is_approved = (product.status == 'APPROVED')
                 
                 # Users can see their own products or approved products
-                if not (is_admin or is_seller or is_approved):
+                # Guest users can only see approved products
+                if user.is_authenticated:
+                    can_view = is_admin or is_seller or is_approved
+                else:
+                    can_view = is_approved
+                    
+                if not can_view:
                     return Response(
                         {
                             "detail": "You do not have permission to view this product.",
                             "debug_info": {
-                                "user_id": user.id if user else None,
+                                "user_id": user.id if user.is_authenticated else None,
                                 "seller_id": product.seller.id if product.seller else None,
                                 "is_admin": is_admin,
                                 "is_seller": is_seller,
-                                "product_status": product.status
+                                "product_status": product.status,
+                                "is_authenticated": user.is_authenticated
                             }
                         },
                         status=status.HTTP_403_FORBIDDEN
                     )
                 
                 # Increment view count only if viewer is not the seller
-                if not is_seller:
+                if user.is_authenticated and not is_seller:
+                    product.view_count = F('view_count') + 1
+                    product.save()
+                    product.refresh_from_db()
+                elif not user.is_authenticated:
+                    # Still increment view count for guest users
                     product.view_count = F('view_count') + 1
                     product.save()
                     product.refresh_from_db()
@@ -707,7 +747,7 @@ class ProductImageViewSet(viewsets.ModelViewSet):
     
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
-            self.permission_classes = [IsAuthenticated]
+            self.permission_classes = [AllowAny]
         else:
             self.permission_classes = [IsOwnerOrAdmin]
         return super().get_permissions()
@@ -767,7 +807,7 @@ class ProductVideoViewSet(viewsets.ModelViewSet):
     
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
-            self.permission_classes = [IsAuthenticated]
+            self.permission_classes = [AllowAny]
         else:
             self.permission_classes = [IsOwnerOrAdmin]
         return super().get_permissions()
@@ -799,7 +839,7 @@ class ProductBrochureViewSet(viewsets.ModelViewSet):
     
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
-            self.permission_classes = [IsAuthenticated]
+            self.permission_classes = [AllowAny]
         else:
             self.permission_classes = [IsOwnerOrAdmin]
         return super().get_permissions()
@@ -833,7 +873,7 @@ class ProductAdditionalFileViewSet(viewsets.ModelViewSet):
 
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
-            self.permission_classes = [IsAuthenticated]
+            self.permission_classes = [AllowAny]
         else:
             self.permission_classes = [IsOwnerOrAdmin]
         return super().get_permissions()
@@ -864,7 +904,7 @@ class ProductReviewViewSet(viewsets.ModelViewSet):
     
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
-            self.permission_classes = [IsAuthenticated]
+            self.permission_classes = [AllowAny]
         else:
             self.permission_classes = [IsOwnerOrAdmin]
         return super().get_permissions()
@@ -1083,7 +1123,7 @@ class ProductMediaViewSet(viewsets.ModelViewSet):
     
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
-            self.permission_classes = [IsAuthenticated]
+            self.permission_classes = [AllowAny]
         else:
             self.permission_classes = [IsOwnerOrAdmin]
         return super().get_permissions()
@@ -1699,7 +1739,7 @@ class ProductRequestViewSet(viewsets.ModelViewSet):
     serializer_class = ProductRequestSerializer
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
-    filterset_fields = ['status', 'business_type', 'category', 'is_buyer', 'is_supplier']
+    filterset_fields = ['status', 'business_type', 'is_buyer', 'is_supplier']
     ordering_fields = ['created_at', 'last_activity_at']
     ordering = ['-created_at']
     parser_classes = [MultiPartParser, FormParser, JSONParser]  # Added JSONParser
@@ -1710,11 +1750,37 @@ class ProductRequestViewSet(viewsets.ModelViewSet):
         # Filter by active status by default, unless status is specified
         if not self.request.query_params.get('status'):
             queryset = queryset.exclude(status__in=['CLOSED', 'EXPIRED'])
+        
+        # Handle category filtering for both ForeignKey and text categories
+        category_param = self.request.query_params.get('category')
+        if category_param:
+            # Try to filter by ForeignKey category ID first
+            try:
+                category_id = int(category_param)
+                queryset = queryset.filter(category_id=category_id)
+            except (ValueError, TypeError):
+                # If not a number, filter by text category
+                queryset = queryset.filter(category_text_input__iexact=category_param)
             
         return queryset
 
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
+    
+    def destroy(self, request, *args, **kwargs):
+        """
+        Delete a product request - only the owner can delete their own request
+        """
+        product_request = self.get_object()
+        
+        # Only creator can delete their request
+        if product_request.created_by != request.user:
+            return Response(
+                {"detail": "Only the creator can delete this product request"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=['GET'], permission_classes=[AllowAny])
     def notification_counts(self, request):
@@ -1767,6 +1833,148 @@ class ProductRequestViewSet(viewsets.ModelViewSet):
         product_request.close_request()
         serializer = self.get_serializer(product_request)
         return Response(serializer.data)
+
+    @action(detail=False, methods=['GET'], permission_classes=[AllowAny])
+    def available_categories(self, request):
+        """
+        Get all categories that have product requests.
+        This handles both ForeignKey categories and text-based categories.
+        """
+        product_requests = ProductRequest.objects.select_related('category').all()
+        category_counts = {}
+        text_categories = {}
+        
+        for pr in product_requests:
+            # Handle ForeignKey categories
+            if pr.category:
+                cat_id = pr.category.id
+                if cat_id not in category_counts:
+                    category_counts[cat_id] = {
+                        'id': pr.category.id,
+                        'name': pr.category.name,
+                        'parent_name': pr.category.parent.name if pr.category.parent else None,
+                        'count': 0,
+                        'type': 'fk'
+                    }
+                category_counts[cat_id]['count'] += 1
+            
+            # Handle text-based categories
+            elif pr.category_text_input:
+                text_cat = pr.category_text_input.strip()
+                if text_cat not in text_categories:
+                    text_categories[text_cat] = {
+                        'id': text_cat,  # Use text as ID for text categories
+                        'name': text_cat,
+                        'parent_name': None,
+                        'count': 0,
+                        'type': 'text'
+                    }
+                text_categories[text_cat]['count'] += 1
+        
+        # Combine both types of categories
+        categories_data = []
+        
+        # Add ForeignKey categories
+        for cat_data in category_counts.values():
+            category_info = {
+                'id': cat_data['id'],
+                'name': cat_data['name'],
+                'full_name': f"{cat_data['parent_name']} > {cat_data['name']}" if cat_data['parent_name'] else cat_data['name'],
+                'request_count': cat_data['count'],
+                'type': 'fk'
+            }
+            categories_data.append(category_info)
+        
+        # Add text categories
+        for cat_data in text_categories.values():
+            category_info = {
+                'id': cat_data['name'],  # Use name as ID for text categories
+                'name': cat_data['name'],
+                'full_name': cat_data['name'],
+                'request_count': cat_data['count'],
+                'type': 'text'
+            }
+            categories_data.append(category_info)
+        
+        # Sort by name
+        categories_data.sort(key=lambda x: x['name'])
+        
+        return Response({
+            'categories': categories_data,
+            'total_categories': len(categories_data)
+        })
+
+    @action(detail=False, methods=['GET'], permission_classes=[AllowAny])
+    def filter_options(self, request):
+        """
+        Get all available filter options for product requests including categories.
+        This provides a comprehensive view of all filterable data.
+        """
+        # Get all categories used in product requests
+        product_requests = ProductRequest.objects.select_related('category').all()
+        
+        categories = {}
+        statuses = set()
+        business_types = set()
+        
+        for pr in product_requests:
+            # Collect categories
+            if pr.category:
+                categories[pr.category.id] = {
+                    'id': pr.category.id,
+                    'name': pr.category.name,
+                    'full_name': f"{pr.category.parent.name} > {pr.category.name}" if pr.category.parent else pr.category.name
+                }
+            
+            # Collect other filter options
+            statuses.add(pr.status)
+            business_types.add(pr.business_type)
+        
+        return Response({
+            'categories': list(categories.values()),
+            'statuses': list(statuses),
+            'business_types': list(business_types),
+            'total_requests': product_requests.count()
+        })
+
+    @action(detail=False, methods=['GET'], permission_classes=[AllowAny])
+    def debug_categories(self, request):
+        """
+        Debug endpoint to check category data and relationships
+        """
+        # Get all product requests with their categories
+        requests_with_categories = ProductRequest.objects.select_related('category').all()
+        
+        debug_data = {
+            'total_requests': requests_with_categories.count(),
+            'requests_with_fk_categories': 0,
+            'requests_with_text_categories': 0,
+            'requests_without_categories': 0,
+            'fk_category_details': [],
+            'text_category_details': []
+        }
+        
+        for pr in requests_with_categories:
+            if pr.category:
+                debug_data['requests_with_fk_categories'] += 1
+                debug_data['fk_category_details'].append({
+                    'request_id': pr.id,
+                    'product_name': pr.product_name,
+                    'category_id': pr.category.id,
+                    'category_name': pr.category.name,
+                    'category_parent': pr.category.parent.name if pr.category.parent else None
+                })
+            elif pr.category_text_input:
+                debug_data['requests_with_text_categories'] += 1
+                debug_data['text_category_details'].append({
+                    'request_id': pr.id,
+                    'product_name': pr.product_name,
+                    'category_text_input': pr.category_text_input
+                })
+            else:
+                debug_data['requests_without_categories'] += 1
+        
+        return Response(debug_data)
 
     @action(detail=True, methods=['post'])
     def reply(self, request, pk=None):

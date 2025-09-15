@@ -211,6 +211,10 @@ class ProductListSerializer(serializers.ModelSerializer):
     seller_info = UserBasicSerializer(source='seller', read_only=True)
     primary_image = serializers.SerializerMethodField()
     average_rating = serializers.SerializerMethodField()
+    highest_rating = serializers.SerializerMethodField()
+    max_rating = serializers.SerializerMethodField()
+    highest_review = serializers.SerializerMethodField()
+    review_count = serializers.SerializerMethodField()
     seller_package = serializers.SerializerMethodField()
     seller_package_label = serializers.SerializerMethodField()
 
@@ -219,7 +223,8 @@ class ProductListSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'title', 'slug', 'product_type', 'category', 'category_info',
             'seller', 'seller_info', 'primary_image',
-            'is_featured', 'average_rating', 'view_count', 'created_at',
+            'is_featured', 'average_rating', 'highest_rating', 'max_rating', 'highest_review', 
+            'review_count', 'view_count', 'created_at',
             'seller_package', 'seller_package_label'
         ]
         read_only_fields = ['slug', 'created_at', 'view_count']
@@ -240,10 +245,36 @@ class ProductListSerializer(serializers.ModelSerializer):
         return None
 
     def get_average_rating(self, obj):
+        # Use annotated value if available, otherwise fallback to manual calculation
+        if hasattr(obj, 'avg_rating') and obj.avg_rating is not None:
+            return round(obj.avg_rating, 2)
         reviews = obj.reviews.all()
         if reviews:
-            return sum(review.rating for review in reviews) / len(reviews)
+            return round(sum(review.rating for review in reviews) / len(reviews), 2)
         return 0
+
+    def get_highest_rating(self, obj):
+        # Use annotated value if available, otherwise fallback to manual calculation
+        if hasattr(obj, 'max_rating') and obj.max_rating is not None:
+            return obj.max_rating
+        reviews = obj.reviews.all()
+        if reviews:
+            return max(review.rating for review in reviews)
+        return 0
+
+    def get_max_rating(self, obj):
+        # Alias for highest_rating to support frontend expectations
+        return self.get_highest_rating(obj)
+
+    def get_highest_review(self, obj):
+        # Another alias for highest_rating to support frontend expectations
+        return self.get_highest_rating(obj)
+
+    def get_review_count(self, obj):
+        # Use annotated value if available, otherwise fallback to manual calculation
+        if hasattr(obj, 'review_count') and obj.review_count is not None:
+            return obj.review_count
+        return obj.reviews.count()
 
     def get_seller_package(self, obj):
         # Returns the internal value of the seller's membership status (e.g., 'PREMIUM')

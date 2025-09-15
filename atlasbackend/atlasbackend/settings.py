@@ -115,8 +115,10 @@ SIMPLE_JWT = {
 CORS_ALLOW_ALL_ORIGINS = True  # Temporarily set to True for development
 CORS_ALLOWED_ORIGINS = [
     'http://localhost:3000',  # React default port
+    'http://localhost:5173',  # Vite default port
     'http://localhost:8000',  # Django default port
     'http://127.0.0.1:3000',
+    'http://127.0.0.1:5173',
     'http://127.0.0.1:8000',
     'http://34.239.228.72',
     'http://34.239.228.72:3000',
@@ -144,6 +146,7 @@ CORS_ALLOW_HEADERS = [
     'accept',
     'accept-encoding',
     'authorization',
+    'cache-control',
     'content-type',
     'dnt',
     'origin',
