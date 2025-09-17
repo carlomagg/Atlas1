@@ -170,16 +170,13 @@ class CategoryViewSet(viewsets.ModelViewSet):
     
     def get_permissions(self):
         """
-        Allow anonymous users to see category listings, but restrict details
+        Allow anonymous users to see all category information (lists, details, subcategories, ancestors)
         Any authenticated user can create
         Only the creator or admin can edit or delete
         """
-        if self.action in ['list', 'root_categories', 'by_group']:
-            # Guests can see category lists
+        if self.action in ['list', 'retrieve', 'root_categories', 'by_group', 'subcategories', 'ancestors']:
+            # Guests can see all category information
             self.permission_classes = [AllowAny]
-        elif self.action in ['retrieve', 'subcategories', 'ancestors']:
-            # Viewing a specific category or its tree requires auth
-            self.permission_classes = [IsAuthenticated]
         elif self.action == 'create':
             self.permission_classes = [IsAuthenticated]
         else:
