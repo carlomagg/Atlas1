@@ -36,7 +36,7 @@ SECRET_KEY = env('SECRET_KEY', default='django-insecure-6ljq!710%jll)@xms#xp%yyd
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env.bool('DEBUG', default=True)
 
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '34.239.228.72']
+ALLOWED_HOSTS = ['localhost', '127.0.0.1', '34.239.228.72', 'atlaswd.com']
 
 
 # Application definition
@@ -127,6 +127,8 @@ CORS_ALLOWED_ORIGINS = [
     'http://34.239.228.72',
     'http://34.239.228.72:3000',
     'http://34.239.228.72:8000',
+    'https://atlaswd.com',  # Production domain
+    'http://atlaswd.com',   # Fallback for HTTP
     # Add your frontend domains here
     # 'https://yourdomain.com',
     # 'https://app.yourdomain.com',

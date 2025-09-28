@@ -822,7 +822,7 @@ class ProductViewSet(viewsets.ModelViewSet):
         Guest users can list and retrieve products
         Only authenticated users can create, edit or delete
         """
-        if self.action in ['list', 'retrieve', 'featured', 'top_ranking', 'seller_products_by_category', 'seller_featured_products']:
+        if self.action in ['list', 'retrieve', 'featured', 'top_ranking', 'seller_products_by_category', 'seller_featured_products', 'by_business_type']:
             # Anyone (including guests) can list and view products
             self.permission_classes = [AllowAny]
         elif self.action in ['my_products']:
