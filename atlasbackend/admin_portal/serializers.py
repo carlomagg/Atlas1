@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from .models import Permission, Role, UserRole
+from .models import Permission, Role, UserRole, ContactAdmin, QuickGuide
 from accounts.serializers import UserSerializer
 from django.db import transaction
 from accounts.models import PreRegistration
@@ -303,4 +303,199 @@ class UserPermissionsSerializer(serializers.Serializer):
     roles = serializers.ListField(
         child=serializers.CharField(),
         read_only=True
-    ) 
+    )
+
+
+class ContactAdminSerializer(serializers.ModelSerializer):
+    """Serializer for ContactAdmin model - handles contact form submissions"""
+    business_purposes_display = serializers.ReadOnlyField()
+    
+    class Meta:
+        model = ContactAdmin
+        fields = [
+            'id', 'business_purposes', 'business_purposes_display',
+            'full_name', 'company_name', 'email_address', 'country_region',
+            'comments', 'status', 'admin_response', 'admin_responder',
+            'responded_at', 'created_at', 'updated_at'
+        ]
+        read_only_fields = [
+            'id', 'status', 'admin_response', 'admin_responder', 
+            'responded_at', 'created_at', 'updated_at'
+        ]
+    
+    def validate_business_purposes(self, value):
+        """Validate that business purposes are from the allowed choices"""
+        if not value:
+            raise serializers.ValidationError("At least one business purpose must be selected.")
+        
+        valid_choices = [choice[0] for choice in ContactAdmin.BUSINESS_PURPOSE_CHOICES]
+        for purpose in value:
+            if purpose not in valid_choices:
+                raise serializers.ValidationError(f"'{purpose}' is not a valid business purpose.")
+        
+        return value
+    
+    def validate_email_address(self, value):
+        """Validate email format"""
+        if not value:
+            raise serializers.ValidationError("Email address is required.")
+        return value.lower()
+
+
+class ContactAdminResponseSerializer(serializers.ModelSerializer):
+    """Serializer for admin responses to contact submissions"""
+    admin_responder_name = serializers.CharField(source='admin_responder.get_full_name', read_only=True)
+    
+    class Meta:
+        model = ContactAdmin
+        fields = [
+            'id', 'status', 'admin_response', 'admin_responder', 
+            'admin_responder_name', 'responded_at'
+        ]
+        read_only_fields = ['id', 'admin_responder', 'admin_responder_name', 'responded_at']
+    
+    def update(self, instance, validated_data):
+        """Update contact submission with admin response"""
+        if 'admin_response' in validated_data:
+            instance.admin_response = validated_data['admin_response']
+            instance.admin_responder = self.context['request'].user
+            instance.responded_at = timezone.now()
+        
+        if 'status' in validated_data:
+            instance.status = validated_data['status']
+        
+        instance.save()
+        return instance
+
+
+class QuickGuideSerializer(serializers.ModelSerializer):
+    """Serializer for Quick Guide model with full details."""
+    
+    created_by_name = serializers.CharField(source='created_by.company_name', read_only=True)
+    updated_by_name = serializers.CharField(source='updated_by.company_name', read_only=True)
+    file_url = serializers.ReadOnlyField()
+    file_extension = serializers.ReadOnlyField()
+    formatted_file_size = serializers.ReadOnlyField()
+    guide_type_display = serializers.CharField(source='get_guide_type_display', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    file_type_display = serializers.CharField(source='get_file_type_display', read_only=True)
+    tags_list = serializers.ReadOnlyField()
+    
+    class Meta:
+        model = QuickGuide
+        fields = [
+            'id', 'title', 'description', 'guide_type', 'guide_type_display',
+            'file', 'file_url', 'file_type', 'file_type_display', 'file_size', 
+            'formatted_file_size', 'original_filename', 'file_extension',
+            'order', 'tags', 'tags_list', 'status', 'status_display', 'is_featured', 
+            'is_beginner_friendly', 'view_count', 'download_count',
+            'created_by', 'created_by_name', 'updated_by', 'updated_by_name',
+            'created_at', 'updated_at', 'published_at'
+        ]
+        read_only_fields = [
+            'id', 'view_count', 'download_count', 'created_by', 'updated_by',
+            'created_at', 'updated_at', 'file_size', 'original_filename'
+        ]
+    
+    def create(self, validated_data):
+        """Create a new quick guide with admin tracking."""
+        validated_data['created_by'] = self.context['request'].user
+        
+        # Set published_at if status is published
+        if validated_data.get('status') == 'published':
+            validated_data['published_at'] = timezone.now()
+        
+        return super().create(validated_data)
+    
+    def update(self, instance, validated_data):
+        """Update quick guide with admin tracking."""
+        validated_data['updated_by'] = self.context['request'].user
+        
+        # Set published_at if status is being changed to published
+        if (validated_data.get('status') == 'published' and 
+            instance.status != 'published'):
+            validated_data['published_at'] = timezone.now()
+        
+        return super().update(instance, validated_data)
+
+
+class QuickGuideListSerializer(serializers.ModelSerializer):
+    """Simplified serializer for listing quick guides."""
+    
+    created_by_name = serializers.CharField(source='created_by.company_name', read_only=True)
+    file_url = serializers.ReadOnlyField()
+    formatted_file_size = serializers.ReadOnlyField()
+    guide_type_display = serializers.CharField(source='get_guide_type_display', read_only=True)
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    file_type_display = serializers.CharField(source='get_file_type_display', read_only=True)
+    tags_list = serializers.ReadOnlyField()
+    
+    class Meta:
+        model = QuickGuide
+        fields = [
+            'id', 'title', 'description', 'guide_type', 'guide_type_display',
+            'file_url', 'file_type', 'file_type_display', 'formatted_file_size',
+            'order', 'tags_list', 'status', 'status_display', 'is_featured', 'is_beginner_friendly',
+            'view_count', 'download_count', 'created_by_name', 'created_at', 'updated_at'
+        ]
+
+
+class QuickGuidePublicSerializer(serializers.ModelSerializer):
+    """Public serializer for quick guides (for non-admin users)."""
+    
+    file_url = serializers.ReadOnlyField()
+    formatted_file_size = serializers.ReadOnlyField()
+    guide_type_display = serializers.CharField(source='get_guide_type_display', read_only=True)
+    file_type_display = serializers.CharField(source='get_file_type_display', read_only=True)
+    tags_list = serializers.ReadOnlyField()
+    
+    class Meta:
+        model = QuickGuide
+        fields = [
+            'id', 'title', 'description', 'guide_type', 'guide_type_display',
+            'file_url', 'file_type', 'file_type_display', 'formatted_file_size',
+            'order', 'tags_list', 'is_featured', 'is_beginner_friendly',
+            'view_count', 'created_at'
+        ]
+
+
+class QuickGuideCreateSerializer(serializers.ModelSerializer):
+    """Serializer for creating quick guides with file upload."""
+    
+    class Meta:
+        model = QuickGuide
+        fields = [
+            'title', 'description', 'guide_type', 'file', 'file_type',
+            'order', 'tags', 'status', 'is_featured', 'is_beginner_friendly'
+        ]
+    
+    def create(self, validated_data):
+        """Create quick guide with file metadata extraction."""
+        validated_data['created_by'] = self.context['request'].user
+        
+        # Set published_at if status is published
+        if validated_data.get('status') == 'published':
+            validated_data['published_at'] = timezone.now()
+        
+        # Extract file metadata if file is provided
+        file_field = validated_data.get('file')
+        if file_field and hasattr(file_field, 'name'):
+            validated_data['original_filename'] = file_field.name
+            if hasattr(file_field, 'size'):
+                validated_data['file_size'] = file_field.size
+        
+        return super().create(validated_data)
+
+
+class QuickGuideStatsSerializer(serializers.Serializer):
+    """Serializer for Quick Guide statistics."""
+    
+    total_guides = serializers.IntegerField()
+    published_guides = serializers.IntegerField()
+    draft_guides = serializers.IntegerField()
+    archived_guides = serializers.IntegerField()
+    featured_guides = serializers.IntegerField()
+    total_views = serializers.IntegerField()
+    total_downloads = serializers.IntegerField()
+    guides_by_type = serializers.DictField()
+    recent_guides = QuickGuideListSerializer(many=True)

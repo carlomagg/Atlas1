@@ -26,11 +26,14 @@ from .models import (
     ContactSellerReply,
     ProductRequest,
     ProductRequestReply,
-    ProductAdditionalFile
+    ProductAdditionalFile,
+    ProductGroup
 )
 from .serializers import (
     CategorySerializer,
     CategoryListSerializer,
+    CategoryCascadeSerializer,
+    CategoryTreeSerializer,
     CategoryGroupSerializer,
     CategoryGroupListSerializer,
     ProductListSerializer,
@@ -46,7 +49,11 @@ from .serializers import (
     ContactSellerReplySerializer,
     ProductRequestSerializer,
     ProductRequestReplySerializer,
-    ProductAdditionalFileSerializer
+    ProductAdditionalFileSerializer,
+    ProductGroupListSerializer,
+    ProductGroupDetailSerializer,
+    ProductGroupCreateUpdateSerializer,
+    ProductGroupProductsSerializer
 )
 from django_filters.rest_framework import DjangoFilterBackend
 from messaging.models import Message
@@ -174,7 +181,7 @@ class CategoryViewSet(viewsets.ModelViewSet):
         Any authenticated user can create
         Only the creator or admin can edit or delete
         """
-        if self.action in ['list', 'retrieve', 'root_categories', 'by_group', 'subcategories', 'ancestors']:
+        if self.action in ['list', 'retrieve', 'root_categories', 'by_group', 'subcategories', 'ancestors', 'cascade', 'tree', 'for_upload']:
             # Guests can see all category information
             self.permission_classes = [AllowAny]
         elif self.action == 'create':
@@ -224,6 +231,55 @@ class CategoryViewSet(viewsets.ModelViewSet):
         ancestors = category.get_ancestors(include_self=False)
         serializer = CategoryListSerializer(ancestors, many=True)
         return Response(serializer.data)
+    
+    @action(detail=False, methods=['GET'])
+    def cascade(self, request):
+        """Return all categories with full hierarchical information for product upload"""
+        queryset = self.filter_queryset(self.get_queryset())
+        serializer = CategoryCascadeSerializer(queryset, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=False, methods=['GET'])
+    def tree(self, request):
+        """Return complete category tree structure starting from root categories"""
+        # Get only root categories (no parent) and build complete tree
+        root_categories = self.filter_queryset(self.get_queryset().filter(parent=None)).order_by('name')
+        serializer = CategoryTreeSerializer(root_categories, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=False, methods=['GET'])
+    def for_upload(self, request):
+        """Return categories optimized for product upload with full path information"""
+        queryset = self.filter_queryset(self.get_queryset()).order_by('name')
+        
+        # Add full path information for better UX during product upload
+        categories_data = []
+        for category in queryset:
+            ancestors = category.get_ancestors(include_self=True)
+            ancestors.reverse()  # Root first
+            full_path = ' > '.join([ancestor.name for ancestor in ancestors])
+            
+            categories_data.append({
+                'id': category.id,
+                'name': category.name,
+                'slug': category.slug,
+                'full_path': full_path,
+                'level': len(category.get_ancestors(include_self=False)),
+                'parent_id': category.parent.id if category.parent else None,
+                'parent_name': category.parent.name if category.parent else None,
+                'has_children': category.children.exists(),
+                'product_count': category.products.filter(status='APPROVED').count(),
+                'group': {
+                    'id': category.group.id,
+                    'name': category.group.name,
+                    'slug': category.group.slug
+                } if category.group else None
+            })
+        
+        return Response({
+            'count': len(categories_data),
+            'results': categories_data
+        })
 
 
 # Define custom pagination class
@@ -240,9 +296,9 @@ class ProductListView(generics.ListAPIView):
     serializer_class = ProductListSerializer
     filter_backends = [filters.SearchFilter, DjangoFilterBackend, filters.OrderingFilter]
     search_fields = ['title', 'keywords', 'description', 'product_type']
-    filterset_fields = ['category', 'seller', 'is_featured']
+    filterset_fields = ['seller', 'is_featured', 'seller__business_type']
     ordering_fields = ['created_at', 'updated_at', 'view_count']
-    ordering = ['-created_at']
+    ordering = ['-seller_boost', '-is_featured', '-created_at']
     permission_classes = [AllowAny]
     pagination_class = CustomPagination
     
@@ -281,16 +337,40 @@ class ProductListView(generics.ListAPIView):
         # Map package name to boost priority and add rating annotations
         qs = qs.annotate(
             seller_boost=Case(
-                When(package_name='Premium', then=Value(30)),
-                When(package_name='Platinum', then=Value(20)),
-                When(package_name='Gold', then=Value(10)),
+                When(package_name='Platinum Subscription', then=Value(40)),
+                When(package_name='Gold Subscription', then=Value(30)),
+                When(package_name='Silver Subscription', then=Value(20)),
+                When(package_name='Basic Subscription', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             ),
             avg_rating=Avg('reviews__rating'),
             max_rating=Max('reviews__rating'),
             review_count=Count('reviews')
-        ).order_by('-seller_boost', '-is_featured', '-created_at')
+        ).order_by('-seller_boost', '-is_featured', '-created_at').select_related(
+            'seller', 'category', 'subsidiary'
+        ).prefetch_related(
+            'media', 'reviews'
+        )
+
+        # Apply category filtering with subcategory support
+        params = self.request.query_params
+        category_id = params.get('category')
+        include_subcategories = params.get('include_subcategories', 'true').lower() == 'true'
+
+        if category_id:
+            try:
+                category_obj = Category.objects.get(pk=category_id)
+                if include_subcategories:
+                    # Include products from this category and all its subcategories
+                    category_ids = category_obj.get_all_descendant_ids(include_self=True)
+                    qs = qs.filter(category__id__in=category_ids)
+                else:
+                    # Only products from this specific category
+                    qs = qs.filter(category=category_id)
+            except Category.DoesNotExist:
+                # If category doesn't exist, return empty queryset
+                qs = qs.none()
 
         return qs
 
@@ -300,10 +380,11 @@ class GlobalProductSearchView(generics.ListAPIView):
     Public global search for products.
 
     Supports query parameters:
-    - q: general text search across product title/keywords/description and company name
+    - q: general text search across product title/keywords/description, company name, atlas_id, and full name
     - product_name: filter by product title (icontains)
     - company_name: filter by seller company name (icontains)
     - atlas_id: filter by seller's atlas_id (iexact)
+    - business_type: filter by seller's business type (ASSOCIATION, RETAILER, MANUFACTURER, DISTRIBUTOR, AGENT)
 
     Only returns approved and active products. Results are ordered by seller subscription boost,
     then featured, then newest.
@@ -327,9 +408,247 @@ class GlobalProductSearchView(generics.ListAPIView):
             package_name=Subquery(active_sub_qs.values('package__name')[:1])
         ).annotate(
             seller_boost=Case(
-                When(package_name='Premium', then=Value(30)),
-                When(package_name='Platinum', then=Value(20)),
-                When(package_name='Gold', then=Value(10)),
+                When(package_name='Platinum Subscription', then=Value(40)),
+                When(package_name='Gold Subscription', then=Value(30)),
+                When(package_name='Silver Subscription', then=Value(20)),
+                When(package_name='Basic Subscription', then=Value(10)),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+            avg_rating=Avg('reviews__rating'),
+            max_rating=Max('reviews__rating'),
+            review_count=Count('reviews')
+        ).order_by('-seller_boost', '-is_featured', '-created_at').select_related(
+            'seller', 'category', 'subsidiary'
+        ).prefetch_related(
+            'media', 'reviews'
+        )
+
+        # Apply filters
+        params = self.request.query_params
+        q = params.get('q')
+        product_name = params.get('product_name')
+        company_name = params.get('company_name')
+        atlas_id = params.get('atlas_id')
+        business_type = params.get('business_type')
+
+        if q:
+            qs = qs.filter(
+                Q(title__icontains=q) |
+                Q(keywords__icontains=q) |
+                Q(description__icontains=q) |
+                Q(seller__company_name__icontains=q) |
+                Q(seller__atlas_id__iexact=q) |
+                Q(seller__full_name__icontains=q)
+            )
+
+        if product_name:
+            qs = qs.filter(title__icontains=product_name)
+
+        if company_name:
+            qs = qs.filter(seller__company_name__icontains=company_name)
+
+        if atlas_id:
+            qs = qs.filter(seller__atlas_id__iexact=atlas_id)
+
+        if business_type:
+            qs = qs.filter(seller__business_type=business_type)
+
+        return qs
+
+
+class SearchResultsView(generics.ListAPIView):
+    """
+    Dedicated search results page for products.
+    
+    This endpoint provides a separate page for search results with enhanced functionality:
+    - Groups results by relevance
+    - Shows search metadata (total results, search term, etc.)
+    - Supports all search parameters from GlobalProductSearchView
+    - Optimized for search results display
+    
+    Query parameters:
+    - q: search term (required)
+    - product_name: filter by product title
+    - company_name: filter by company name
+    - atlas_id: filter by Atlas ID
+    - business_type: filter by business type
+    - category: filter by category
+    - min_price: minimum price filter
+    - max_price: maximum price filter
+    """
+    serializer_class = ProductListSerializer
+    permission_classes = [AllowAny]
+    pagination_class = CustomPagination
+
+    def get_queryset(self):
+        # Base queryset: only approved and active products
+        base_qs = Product.objects.filter(status='APPROVED', is_active=True)
+
+        # Prepare subscription-based boost
+        active_sub_qs = Subscription.objects.filter(
+            user=OuterRef('seller'),
+            status='ACTIVE',
+            end_date__gt=timezone.now()
+        ).order_by('-end_date')
+
+        qs = base_qs.annotate(
+            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+        ).annotate(
+            seller_boost=Case(
+                When(package_name='Platinum Subscription', then=Value(40)),
+                When(package_name='Gold Subscription', then=Value(30)),
+                When(package_name='Silver Subscription', then=Value(20)),
+                When(package_name='Basic Subscription', then=Value(10)),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+            avg_rating=Avg('reviews__rating'),
+            max_rating=Max('reviews__rating'),
+            review_count=Count('reviews')
+        ).order_by('-seller_boost', '-is_featured', '-created_at')
+
+        # Apply search filters
+        params = self.request.query_params
+        q = params.get('q')
+        product_name = params.get('product_name')
+        company_name = params.get('company_name')
+        atlas_id = params.get('atlas_id')
+        business_type = params.get('business_type')
+        category = params.get('category')
+        min_price = params.get('min_price')
+        max_price = params.get('max_price')
+
+        # Main search query (required)
+        if q:
+            qs = qs.filter(
+                Q(title__icontains=q) |
+                Q(keywords__icontains=q) |
+                Q(description__icontains=q) |
+                Q(seller__company_name__icontains=q) |
+                Q(seller__atlas_id__iexact=q) |
+                Q(seller__full_name__icontains=q)
+            )
+        else:
+            # If no search term, return empty queryset
+            return qs.none()
+
+        # Additional filters
+        if product_name:
+            qs = qs.filter(title__icontains=product_name)
+
+        if company_name:
+            qs = qs.filter(seller__company_name__icontains=company_name)
+
+        if atlas_id:
+            qs = qs.filter(seller__atlas_id__iexact=atlas_id)
+
+        if business_type:
+            qs = qs.filter(seller__business_type=business_type)
+
+        if category:
+            qs = qs.filter(category_id=category)
+
+        if min_price:
+            try:
+                min_price = float(min_price)
+                qs = qs.filter(price__gte=min_price)
+            except (ValueError, TypeError):
+                pass
+
+        if max_price:
+            try:
+                max_price = float(max_price)
+                qs = qs.filter(price__lte=max_price)
+            except (ValueError, TypeError):
+                pass
+
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        """Override list to add search metadata"""
+        queryset = self.filter_queryset(self.get_queryset())
+        
+        # Get search metadata
+        search_term = request.query_params.get('q', '')
+        total_results = queryset.count()
+        
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            response = self.get_paginated_response(serializer.data)
+            
+            # Add search metadata to response
+            response.data['search_metadata'] = {
+                'search_term': search_term,
+                'total_results': total_results,
+                'filters_applied': {
+                    'product_name': request.query_params.get('product_name'),
+                    'company_name': request.query_params.get('company_name'),
+                    'atlas_id': request.query_params.get('atlas_id'),
+                    'business_type': request.query_params.get('business_type'),
+                    'category': request.query_params.get('category'),
+                    'min_price': request.query_params.get('min_price'),
+                    'max_price': request.query_params.get('max_price'),
+                }
+            }
+            return response
+
+        serializer = self.get_serializer(queryset, many=True)
+        return Response({
+            'results': serializer.data,
+            'search_metadata': {
+                'search_term': search_term,
+                'total_results': total_results,
+                'filters_applied': {
+                    'product_name': request.query_params.get('product_name'),
+                    'company_name': request.query_params.get('company_name'),
+                    'atlas_id': request.query_params.get('atlas_id'),
+                    'business_type': request.query_params.get('business_type'),
+                    'category': request.query_params.get('category'),
+                    'min_price': request.query_params.get('min_price'),
+                    'max_price': request.query_params.get('max_price'),
+                }
+            }
+        })
+
+
+class CategoryProductListView(generics.ListAPIView):
+    """
+    API endpoint for browsing products by category.
+    
+    Supports query parameters:
+    - category: specific category ID (required)
+    - include_subcategories: include products from subcategories (default: true)
+    - q: optional text search within the category
+    - business_type: filter by seller's business type
+    
+    Only returns approved and active products. Results are ordered by seller subscription boost,
+    then featured, then newest.
+    """
+    serializer_class = ProductListSerializer
+    permission_classes = [AllowAny]
+    pagination_class = CustomPagination
+
+    def get_queryset(self):
+        # Base queryset: only approved and active products
+        base_qs = Product.objects.filter(status='APPROVED', is_active=True)
+
+        # Prepare subscription-based boost similar to other listing endpoints
+        active_sub_qs = Subscription.objects.filter(
+            user=OuterRef('seller'),
+            status='ACTIVE',
+            end_date__gt=timezone.now()
+        ).order_by('-end_date')
+
+        qs = base_qs.annotate(
+            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+        ).annotate(
+            seller_boost=Case(
+                When(package_name='Platinum Subscription', then=Value(40)),
+                When(package_name='Gold Subscription', then=Value(30)),
+                When(package_name='Silver Subscription', then=Value(20)),
+                When(package_name='Basic Subscription', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             ),
@@ -340,33 +659,44 @@ class GlobalProductSearchView(generics.ListAPIView):
 
         # Apply filters
         params = self.request.query_params
+        category_id = params.get('category')
+        include_subcategories = params.get('include_subcategories', 'true').lower() == 'true'
         q = params.get('q')
-        product_name = params.get('product_name')
-        company_name = params.get('company_name')
-        atlas_id = params.get('atlas_id')
+        business_type = params.get('business_type')
 
+        # Category filtering (required)
+        if category_id:
+            try:
+                category_obj = Category.objects.get(pk=category_id)
+                if include_subcategories:
+                    # Include products from this category and all its subcategories
+                    category_ids = category_obj.get_all_descendant_ids(include_self=True)
+                    qs = qs.filter(category__id__in=category_ids)
+                else:
+                    # Only products from this specific category
+                    qs = qs.filter(category=category_id)
+            except Category.DoesNotExist:
+                # If category doesn't exist, return empty queryset
+                qs = qs.none()
+        else:
+            # No category specified, return empty queryset
+            qs = qs.none()
+
+        # Optional text search within category
         if q:
             qs = qs.filter(
                 Q(title__icontains=q) |
                 Q(keywords__icontains=q) |
                 Q(description__icontains=q) |
-                Q(seller__company_name__icontains=q) |
-                Q(seller__company__name__icontains=q)
+                Q(seller__company_name__icontains=q)
             )
 
-        if product_name:
-            qs = qs.filter(title__icontains=product_name)
-
-        if company_name:
-            qs = qs.filter(
-                Q(seller__company_name__icontains=company_name) |
-                Q(seller__company__name__icontains=company_name)
-            )
-
-        if atlas_id:
-            qs = qs.filter(seller__atlas_id__iexact=atlas_id)
+        # Optional business type filter
+        if business_type:
+            qs = qs.filter(seller__business_type=business_type)
 
         return qs
+
 
 class ProductDetailView(generics.RetrieveAPIView):
     """
@@ -388,17 +718,24 @@ class ProductDetailView(generics.RetrieveAPIView):
         
         if user.is_authenticated and user.is_admin:
             # Admins can see all products
-            return Product.objects.all()
+            base_qs = Product.objects.all()
         elif user.is_authenticated:
             # For authenticated users, show:
             # 1. Their own products (regardless of status)
             # 2. All approved products
-            return Product.objects.filter(
+            base_qs = Product.objects.filter(
                 Q(seller=user) | Q(status='APPROVED')
             )
         else:
             # Guest users can only see approved products
-            return Product.objects.filter(status='APPROVED')
+            base_qs = Product.objects.filter(status='APPROVED')
+        
+        # Add optimizations for related objects
+        return base_qs.select_related(
+            'seller', 'category', 'subsidiary'
+        ).prefetch_related(
+            'media', 'brochures', 'specifications', 'additional_files', 'reviews'
+        )
     
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -478,14 +815,14 @@ class ProductViewSet(viewsets.ModelViewSet):
     filter_backends = [filters.SearchFilter, filters.OrderingFilter, DjangoFilterBackend]
     search_fields = ['title', 'description', 'keywords', 'article_model_no']
     ordering_fields = ['title', 'created_at', 'view_count']
-    filterset_fields = ['category', 'seller', 'is_featured', 'is_active']
+    filterset_fields = ['category', 'seller', 'is_featured', 'is_active', 'seller__business_type']
     
     def get_permissions(self):
         """
         Guest users can list and retrieve products
         Only authenticated users can create, edit or delete
         """
-        if self.action in ['list', 'retrieve', 'featured', 'top_ranking']:
+        if self.action in ['list', 'retrieve', 'featured', 'top_ranking', 'seller_products_by_category', 'seller_featured_products']:
             # Anyone (including guests) can list and view products
             self.permission_classes = [AllowAny]
         elif self.action in ['my_products']:
@@ -537,16 +874,21 @@ class ProductViewSet(viewsets.ModelViewSet):
             package_name=Subquery(active_sub_qs.values('package__name')[:1])
         ).annotate(
             seller_boost=Case(
-                When(package_name='Premium', then=Value(30)),
-                When(package_name='Platinum', then=Value(20)),
-                When(package_name='Gold', then=Value(10)),
+                When(package_name='Platinum Subscription', then=Value(40)),
+                When(package_name='Gold Subscription', then=Value(30)),
+                When(package_name='Silver Subscription', then=Value(20)),
+                When(package_name='Basic Subscription', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             ),
             avg_rating=Avg('reviews__rating'),
             max_rating=Max('reviews__rating'),
             review_count=Count('reviews')
-        ).order_by('-seller_boost', '-is_featured', '-created_at')
+        ).order_by('-seller_boost', '-is_featured', '-created_at').select_related(
+            'seller', 'category', 'subsidiary'
+        ).prefetch_related(
+            'media', 'brochures', 'specifications', 'additional_files', 'reviews'
+        )
 
         return qs
     
@@ -639,8 +981,32 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['GET'])
     def top_ranking(self, request):
-        """Globally top-ranked products by subscription boost, then featured, then newest."""
+        """
+        Globally top-ranked products by subscription boost, then featured, then newest.
+        
+        Optional query parameters:
+        - category: filter by specific category ID (includes subcategories automatically)
+        
+        Examples:
+        - /api/products/top_ranking/ - All top ranking products
+        - /api/products/top_ranking/?category=5 - Top ranking products in category 5 and all its subcategories
+        """
         queryset = self.get_queryset()
+        
+        # Apply optional category filtering (always includes subcategories)
+        params = request.query_params
+        category_id = params.get('category')
+        
+        if category_id:
+            try:
+                category_obj = Category.objects.get(pk=category_id)
+                # Always include products from this category and all its subcategories
+                category_ids = category_obj.get_all_descendant_ids(include_self=True)
+                queryset = queryset.filter(category__id__in=category_ids)
+            except Category.DoesNotExist:
+                # If category doesn't exist, return empty queryset
+                queryset = queryset.none()
+        
         page = self.paginate_queryset(queryset)
         if page is not None:
             serializer = ProductListSerializer(page, many=True)
@@ -650,8 +1016,20 @@ class ProductViewSet(viewsets.ModelViewSet):
     
     @action(detail=False, methods=['GET'])
     def my_products(self, request):
-        """Return only current user's products"""
-        queryset = self.filter_queryset(self.get_queryset().filter(seller=request.user))
+        """
+        Return current user's products that belong directly to parent company
+        
+        Query parameters:
+        - status: Filter by product status
+        
+        Note: This endpoint ONLY returns products that belong directly to the parent company.
+        Products assigned to subsidiaries are NOT included here.
+        Use subsidiary-specific endpoints to get subsidiary products.
+        """
+        # ALWAYS exclude subsidiary products - only show parent company products
+        queryset = self.filter_queryset(
+            self.get_queryset().filter(seller=request.user, subsidiary__isnull=True)
+        )
         
         # Add status filtering if provided in query params
         status_param = request.query_params.get('status')
@@ -685,17 +1063,212 @@ class ProductViewSet(viewsets.ModelViewSet):
     
     @action(detail=False, methods=['GET'])
     def user_product_counts(self, request):
-        """Return counts of the user's pending and rejected products for dashboard display"""
+        """
+        Return counts of the user's pending and rejected products for dashboard display
+        
+        Note: Only counts products that belong directly to parent company.
+        Subsidiary products are counted separately in subsidiary endpoints.
+        """
         user = request.user
         
-        # Get counts for the current user's products
-        pending_count = Product.objects.filter(seller=user, status='PENDING').count()
-        rejected_count = Product.objects.filter(seller=user, status='REJECTED').count()
+        # Get counts for the current user's products (EXCLUDING subsidiary products)
+        pending_count = Product.objects.filter(seller=user, status='PENDING', subsidiary__isnull=True).count()
+        rejected_count = Product.objects.filter(seller=user, status='REJECTED', subsidiary__isnull=True).count()
+        approved_count = Product.objects.filter(seller=user, status='APPROVED', subsidiary__isnull=True).count()
         
         return Response({
             "pending_count": pending_count,
-            "rejected_count": rejected_count
+            "rejected_count": rejected_count,
+            "approved_count": approved_count,
+            "total_count": pending_count + rejected_count + approved_count
         })
+    
+    @action(detail=False, methods=['GET'])
+    def seller_products_by_category(self, request):
+        """
+        Get a specific seller's products filtered by category
+        
+        Query parameters:
+        - seller_id: ID of the seller (required)
+        - category: Category ID to filter by (required)
+        - include_subcategories: Include products from subcategories (default: true)
+        - status: Filter by product status (PENDING, APPROVED, REJECTED) - optional
+        
+        Example: /api/products/seller-products-by-category/?seller_id=123&category=5&include_subcategories=true
+        """
+        seller_id = request.query_params.get('seller_id')
+        category_id = request.query_params.get('category')
+        include_subcategories = request.query_params.get('include_subcategories', 'true').lower() == 'true'
+        status_param = request.query_params.get('status')
+        
+        if not seller_id:
+            return Response(
+                {"detail": "seller_id parameter is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+            
+        if not category_id:
+            return Response(
+                {"detail": "category parameter is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            # Verify seller exists
+            from accounts.models import User
+            seller = User.objects.get(id=seller_id)
+        except User.DoesNotExist:
+            return Response(
+                {"detail": f"Seller with ID {seller_id} does not exist"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        try:
+            # Verify category exists
+            category_obj = Category.objects.get(pk=category_id)
+        except Category.DoesNotExist:
+            return Response(
+                {"detail": f"Category with ID {category_id} does not exist"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Start with seller's products (EXCLUDING subsidiary products for parent company view)
+        queryset = self.get_queryset().filter(seller=seller, subsidiary__isnull=True)
+        
+        # Apply category filtering
+        if include_subcategories:
+            # Include products from this category and all its subcategories
+            category_ids = category_obj.get_all_descendant_ids(include_self=True)
+            queryset = queryset.filter(category__id__in=category_ids)
+        else:
+            # Only products from this specific category
+            queryset = queryset.filter(category=category_id)
+        
+        # Apply status filtering if provided
+        if status_param and status_param in ['PENDING', 'APPROVED', 'REJECTED']:
+            queryset = queryset.filter(status=status_param)
+        
+        # Optional simple search within results (avoid re-applying category filter via DjangoFilterBackend)
+        search = request.query_params.get('search')
+        if search:
+            queryset = queryset.filter(
+                Q(title__icontains=search) |
+                Q(keywords__icontains=search) |
+                Q(description__icontains=search)
+            )
+        
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = ProductListSerializer(queryset, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=False, methods=['GET'])
+    def seller_featured_products(self, request):
+        """
+        Get a specific seller's featured products
+        
+        Query parameters:
+        - seller_id: ID of the seller (required)
+        - category: Filter by category ID (optional)
+        - include_subcategories: Include products from subcategories when category is specified (default: true)
+        - status: Filter by product status (PENDING, APPROVED, REJECTED) - optional
+        
+        Example: /api/products/seller-featured-products/?seller_id=123
+        Example: /api/products/seller-featured-products/?seller_id=123&category=5
+        """
+        seller_id = request.query_params.get('seller_id')
+        category_id = request.query_params.get('category')
+        include_subcategories = request.query_params.get('include_subcategories', 'true').lower() == 'true'
+        status_param = request.query_params.get('status')
+        
+        if not seller_id:
+            return Response(
+                {"detail": "seller_id parameter is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            # Verify seller exists
+            from accounts.models import User
+            seller = User.objects.get(id=seller_id)
+        except User.DoesNotExist:
+            return Response(
+                {"detail": f"Seller with ID {seller_id} does not exist"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Start with seller's featured products (EXCLUDING subsidiary products for parent company view)
+        queryset = self.get_queryset().filter(seller=seller, is_featured=True, subsidiary__isnull=True)
+        
+        # Apply category filtering if provided
+        if category_id:
+            try:
+                category_obj = Category.objects.get(pk=category_id)
+                if include_subcategories:
+                    # Include products from this category and all its subcategories
+                    category_ids = category_obj.get_all_descendant_ids(include_self=True)
+                    queryset = queryset.filter(category__id__in=category_ids)
+                else:
+                    # Only products from this specific category
+                    queryset = queryset.filter(category=category_id)
+            except Category.DoesNotExist:
+                return Response(
+                    {"detail": f"Category with ID {category_id} does not exist"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+        
+        # Apply status filtering if provided
+        if status_param and status_param in ['PENDING', 'APPROVED', 'REJECTED']:
+            queryset = queryset.filter(status=status_param)
+        
+        # Apply other filters from query params
+        queryset = self.filter_queryset(queryset)
+        
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = ProductListSerializer(queryset, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=False, methods=['GET'])
+    def by_business_type(self, request):
+        """
+        Return products filtered by seller's business type
+        
+        Query parameters:
+        - business_type: ASSOCIATION, RETAILER, MANUFACTURER, DISTRIBUTOR, AGENT
+        
+        Example: /api/products/by_business_type/?business_type=DISTRIBUTOR
+        """
+        business_type = request.query_params.get('business_type')
+        
+        if not business_type:
+            return Response(
+                {"detail": "business_type parameter is required. Valid values: ASSOCIATION, RETAILER, MANUFACTURER, DISTRIBUTOR, AGENT"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Validate business_type
+        from accounts.models import User
+        valid_business_types = [choice[0] for choice in User.BUSINESS_TYPES]
+        if business_type not in valid_business_types:
+            return Response(
+                {"detail": f"Invalid business_type. Valid values: {', '.join(valid_business_types)}"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Filter products by business type
+        queryset = self.filter_queryset(self.get_queryset().filter(seller__business_type=business_type))
+        
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = ProductListSerializer(queryset, many=True)
+        return Response(serializer.data)
     
     @action(detail=True, methods=['GET'])
     def check_visibility(self, request, pk=None):
@@ -732,6 +1305,215 @@ class ProductViewSet(viewsets.ModelViewSet):
                 {"detail": f"Product with ID {pk} does not exist."},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+    @action(detail=False, methods=['GET'])
+    def my_products_by_categories(self, request):
+        """
+        Get current user's products organized by categories
+        
+        Returns a list of categories that the current user has products in,
+        along with the products in each category.
+        
+        Query parameters:
+        - include_subcategories: Include products from subcategories when grouping (default: true)
+        - status: Filter by product status (PENDING, APPROVED, REJECTED) - optional
+        - category: Filter by specific category ID - optional
+        
+        Example: /api/products/my-products-by-categories/
+        Example: /api/products/my-products-by-categories/?status=APPROVED
+        Example: /api/products/my-products-by-categories/?category=5&include_subcategories=true
+        """
+        user = request.user
+        include_subcategories = request.query_params.get('include_subcategories', 'true').lower() == 'true'
+        status_param = request.query_params.get('status')
+        category_id = request.query_params.get('category')
+        
+        # Start with user's products (EXCLUDING subsidiary products)
+        queryset = Product.objects.filter(seller=user, subsidiary__isnull=True)
+        
+        # Apply status filtering if provided
+        if status_param and status_param in ['PENDING', 'APPROVED', 'REJECTED']:
+            queryset = queryset.filter(status=status_param)
+        
+        # Apply category filtering if provided
+        if category_id:
+            try:
+                category_obj = Category.objects.get(pk=category_id)
+                if include_subcategories:
+                    # Include products from this category and all its subcategories
+                    category_ids = category_obj.get_all_descendant_ids(include_self=True)
+                    queryset = queryset.filter(category__id__in=category_ids)
+                else:
+                    # Only products from this specific category
+                    queryset = queryset.filter(category=category_id)
+            except Category.DoesNotExist:
+                return Response(
+                    {"detail": f"Category with ID {category_id} does not exist"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+        
+        # Get all categories that have products (direct categories only)
+        direct_categories = Category.objects.filter(
+            products__in=queryset
+        ).distinct()
+        
+        # Build a comprehensive category hierarchy
+        all_categories = set()
+        
+        # Add direct categories and their ancestors
+        for category in direct_categories:
+            # Add the category itself
+            all_categories.add(category)
+            # Add all ancestors (parent, grandparent, etc.)
+            ancestors = category.get_ancestors()
+            all_categories.update(ancestors)
+        
+        # Convert to list and sort by hierarchy level, then by name
+        categories_list = list(all_categories)
+        categories_list.sort(key=lambda cat: (len(cat.get_ancestors()), cat.name))
+        
+        # Build response data with hierarchical structure
+        categories_data = []
+        
+        def build_category_tree(parent_category=None, level=0):
+            """Recursively build category tree with products"""
+            # Get categories at this level
+            if parent_category is None:
+                level_categories = [cat for cat in categories_list if cat.parent is None]
+            else:
+                level_categories = [cat for cat in categories_list if cat.parent == parent_category]
+            
+            for category in level_categories:
+                # Get products for this category
+                if include_subcategories:
+                    # Include products from this category and all its subcategories
+                    category_ids = category.get_all_descendant_ids(include_self=True)
+                    category_products = queryset.filter(category__id__in=category_ids)
+                else:
+                    # Only products from this specific category
+                    category_products = queryset.filter(category=category)
+                
+                # Only include categories that have products (direct or in subcategories)
+                if category_products.exists():
+                    # Serialize products
+                    products_serializer = ProductListSerializer(category_products, many=True)
+                    
+                    # Build category data
+                    category_data = {
+                        'category': {
+                            'id': category.id,
+                            'name': category.name,
+                            'slug': category.slug,
+                            'full_path': ' > '.join([ancestor.name for ancestor in category.get_ancestors(include_self=True)]),
+                            'level': len(category.get_ancestors()),
+                            'parent_id': category.parent.id if category.parent else None,
+                            'parent_name': category.parent.name if category.parent else None,
+                            'has_children': any(cat.parent == category for cat in categories_list),
+                            'group': {
+                                'id': category.group.id,
+                                'name': category.group.name,
+                                'slug': category.group.slug
+                            } if category.group else None
+                        },
+                        'product_count': category_products.count(),
+                        'direct_product_count': queryset.filter(category=category).count(),
+                        'products': products_serializer.data
+                    }
+                    categories_data.append(category_data)
+                
+                # Recursively build children
+                build_category_tree(category, level + 1)
+        
+        # Build the tree starting from root categories
+        build_category_tree()
+        
+        # Summary data
+        total_products = queryset.count()
+        total_categories = len(categories_data)
+        
+        return Response({
+            'summary': {
+                'total_products': total_products,
+                'total_categories': total_categories,
+                'filters_applied': {
+                    'status': status_param,
+                    'category': category_id,
+                    'include_subcategories': include_subcategories
+                }
+            },
+            'categories': categories_data
+        })
+
+    @action(detail=True, methods=['GET'])
+    def related(self, request, pk=None):
+        """
+        Return related product suggestions for a given product.
+
+        Ordering:
+        - Same seller first
+        - Then by seller subscription boost (Premium > Platinum > Gold > others)
+        - Then featured products
+        - Then newest
+
+        Only includes active and approved products, excluding the product itself.
+        """
+        # Fetch base product or 404
+        base_product = get_object_or_404(Product, pk=pk)
+
+        # Base queryset: approved and active, not the same product
+        base_qs = Product.objects.filter(status='APPROVED', is_active=True).exclude(id=base_product.id)
+
+        # Compute subscription-based boost per seller
+        active_sub_qs = Subscription.objects.filter(
+            user=OuterRef('seller'),
+            status='ACTIVE',
+            end_date__gt=timezone.now()
+        ).order_by('-end_date')
+
+        # Annotate: package name, seller_boost, same_seller flag
+        qs = base_qs.annotate(
+            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+        ).annotate(
+            seller_boost=Case(
+                When(package_name='Platinum Subscription', then=Value(40)),
+                When(package_name='Gold Subscription', then=Value(30)),
+                When(package_name='Silver Subscription', then=Value(20)),
+                When(package_name='Basic Subscription', then=Value(10)),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+            same_seller=Case(
+                When(seller=base_product.seller, then=Value(1)),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+        ).order_by('-same_seller', '-seller_boost', '-is_featured', '-created_at')
+
+        # Optional: restrict to same category if requested ?same_category=true
+        same_category = request.query_params.get('same_category')
+        if same_category and same_category.lower() in ['1', 'true', 'yes']:
+            qs = qs.filter(category=base_product.category)
+
+        # Optional: limit top N without pagination if ?limit=N is provided
+        limit_param = request.query_params.get('limit')
+        if limit_param is not None:
+            try:
+                limit = max(0, min(int(limit_param), 100))  # safety cap
+            except ValueError:
+                limit = 0
+            if limit > 0:
+                qs = qs[:limit]
+            serializer = ProductListSerializer(qs, many=True)
+            return Response(serializer.data)
+
+        # Otherwise paginate normally if pagination is configured
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            serializer = ProductListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = ProductListSerializer(qs, many=True)
+        return Response(serializer.data)
 
 
 class ProductImageViewSet(viewsets.ModelViewSet):
@@ -991,76 +1773,6 @@ class RelatedProductViewSet(mixins.CreateModelMixin,
         product.related_products.remove(related_product)
         
         return Response({"detail": "Related product removed."}, status=status.HTTP_204_NO_CONTENT)
-
-    @action(detail=True, methods=['GET'])
-    def related(self, request, pk=None):
-        """
-        Return related product suggestions for a given product.
-
-        Ordering:
-        - Same seller first
-        - Then by seller subscription boost (Premium > Platinum > Gold > others)
-        - Then featured products
-        - Then newest
-
-        Only includes active and approved products, excluding the product itself.
-        """
-        # Fetch base product or 404
-        base_product = get_object_or_404(Product, pk=pk)
-
-        # Base queryset: approved and active, not the same product
-        base_qs = Product.objects.filter(status='APPROVED', is_active=True).exclude(id=base_product.id)
-
-        # Compute subscription-based boost per seller
-        active_sub_qs = Subscription.objects.filter(
-            user=OuterRef('seller'),
-            status='ACTIVE',
-            end_date__gt=timezone.now()
-        ).order_by('-end_date')
-
-        # Annotate: package name, seller_boost, same_seller flag
-        qs = base_qs.annotate(
-            package_name=Subquery(active_sub_qs.values('package__name')[:1])
-        ).annotate(
-            seller_boost=Case(
-                When(package_name='Premium', then=Value(30)),
-                When(package_name='Platinum', then=Value(20)),
-                When(package_name='Gold', then=Value(10)),
-                default=Value(0),
-                output_field=IntegerField(),
-            ),
-            same_seller=Case(
-                When(seller=base_product.seller, then=Value(1)),
-                default=Value(0),
-                output_field=IntegerField(),
-            ),
-        ).order_by('-same_seller', '-seller_boost', '-is_featured', '-created_at')
-
-        # Optional: restrict to same category if requested ?same_category=true
-        same_category = request.query_params.get('same_category')
-        if same_category and same_category.lower() in ['1', 'true', 'yes']:
-            qs = qs.filter(category=base_product.category)
-
-        # Optional: limit top N without pagination if ?limit=N is provided
-        limit_param = request.query_params.get('limit')
-        if limit_param is not None:
-            try:
-                limit = max(0, min(int(limit_param), 100))  # safety cap
-            except ValueError:
-                limit = 0
-            if limit > 0:
-                qs = qs[:limit]
-            serializer = ProductListSerializer(qs, many=True)
-            return Response(serializer.data)
-
-        # Otherwise paginate normally if pagination is configured
-        page = self.paginate_queryset(qs)
-        if page is not None:
-            serializer = ProductListSerializer(page, many=True)
-            return self.get_paginated_response(serializer.data)
-
-        serializer = ProductListSerializer(qs, many=True)
-        return Response(serializer.data)
 
 
 class ProductMediaViewSet(viewsets.ModelViewSet):
@@ -2073,3 +2785,691 @@ class ProductRequestViewSet(viewsets.ModelViewSet):
             is_read=False
         ).count()
         return Response({"unread_replies": count})
+
+
+class ProductGroupViewSet(viewsets.ModelViewSet):
+    """
+    ViewSet for product groups - allows sellers to create collections of their products
+    
+    Provides CRUD operations for product groups with seller-specific functionality:
+    - Sellers can create, view, update, and delete their own product groups
+    - Public can view active product groups and their products
+    - Admin can manage all product groups
+    """
+    queryset = ProductGroup.objects.all()
+    permission_classes = [IsAuthenticated]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter, DjangoFilterBackend]
+    search_fields = ['name', 'description']
+    ordering_fields = ['name', 'display_order', 'created_at']
+    filterset_fields = ['is_active', 'is_featured', 'created_by']
+    pagination_class = CustomPagination
+    
+    def get_permissions(self):
+        """
+        Set permissions based on action:
+        - All actions require authentication (groups are private to creators)
+        - my_groups, seller_groups: Require authentication
+        - create, update, delete: Only owner or admin
+        """
+        if self.action in ['my_groups', 'my_groups_with_products', 'seller_groups', 'list', 'retrieve', 'products', 'featured']:
+            self.permission_classes = [IsAuthenticated]
+        else:
+            self.permission_classes = [IsOwnerOrAdmin]
+        return super().get_permissions()
+    
+    def get_serializer_class(self):
+        """Return appropriate serializer based on action"""
+        if self.action == 'list':
+            return ProductGroupListSerializer
+        elif self.action in ['create', 'update', 'partial_update']:
+            return ProductGroupCreateUpdateSerializer
+        elif self.action == 'products':
+            return ProductGroupProductsSerializer
+        return ProductGroupDetailSerializer
+    
+    def get_queryset(self):
+        """
+        Filter queryset based on user role and action:
+        - Public users: Only active groups
+        - Authenticated users: Active groups + their own groups
+        - Admin: All groups
+        """
+        user = self.request.user
+        
+        if self.action in ['my_groups']:
+            # Only user's own groups
+            if user.is_authenticated:
+                return ProductGroup.objects.filter(created_by=user)
+            return ProductGroup.objects.none()
+        elif self.action in ['seller_groups']:
+            # Specific seller's groups (from query param)
+            seller_id = self.request.query_params.get('seller_id')
+            if seller_id:
+                return ProductGroup.objects.filter(created_by_id=seller_id, is_active=True)
+            return ProductGroup.objects.none()
+        elif user.is_authenticated and user.is_admin:
+            # Admin sees all groups
+            return ProductGroup.objects.all()
+        elif user.is_authenticated:
+            # Authenticated users see only their own groups (groups are private)
+            return ProductGroup.objects.filter(created_by=user)
+        else:
+            # No public access to groups (all groups are private)
+            return ProductGroup.objects.none()
+    
+    def perform_create(self, serializer):
+        """Set the current user as creator"""
+        serializer.save(created_by=self.request.user)
+    
+    @action(detail=False, methods=['GET'])
+    def my_groups(self, request):
+        """Return current user's product groups"""
+        print(f"DEBUG my_groups: User: {request.user}")
+        print(f"DEBUG my_groups: User authenticated: {request.user.is_authenticated}")
+        print(f"DEBUG my_groups: User ID: {getattr(request.user, 'id', 'None')}")
+        
+        queryset = self.filter_queryset(self.get_queryset())
+        print(f"DEBUG my_groups: Initial queryset count: {queryset.count()}")
+        
+        # Add status filtering if provided
+        status_param = request.query_params.get('status')
+        if status_param == 'active':
+            queryset = queryset.filter(is_active=True)
+        elif status_param == 'inactive':
+            queryset = queryset.filter(is_active=False)
+        
+        print(f"DEBUG my_groups: Final queryset count: {queryset.count()}")
+        print(f"DEBUG my_groups: Query params: {request.query_params}")
+        
+        # Debug: Show what groups exist for this user
+        if request.user.is_authenticated:
+            all_user_groups = ProductGroup.objects.filter(created_by=request.user)
+            print(f"DEBUG my_groups: Total groups for user: {all_user_groups.count()}")
+            for group in all_user_groups:
+                print(f"DEBUG my_groups: Group: {group.name} (ID: {group.id}, Active: {group.is_active})")
+        
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductGroupListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        
+        serializer = ProductGroupListSerializer(queryset, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=False, methods=['GET'])
+    def debug_groups(self, request):
+        """Debug endpoint to check groups and user info"""
+        debug_info = {
+            'user': str(request.user),
+            'user_id': getattr(request.user, 'id', None),
+            'is_authenticated': request.user.is_authenticated,
+            'is_admin': getattr(request.user, 'is_admin', False),
+            'total_groups_in_db': ProductGroup.objects.count(),
+            'user_groups_count': ProductGroup.objects.filter(created_by=request.user).count() if request.user.is_authenticated else 0,
+            'user_groups': []
+        }
+        
+        if request.user.is_authenticated:
+            user_groups = ProductGroup.objects.filter(created_by=request.user)
+            debug_info['user_groups'] = [
+                {
+                    'id': group.id,
+                    'name': group.name,
+                    'is_active': group.is_active,
+                    'created_by_id': group.created_by.id,
+                    'created_by_name': str(group.created_by)
+                }
+                for group in user_groups
+            ]
+        
+        return Response(debug_info)
+    
+    @action(detail=False, methods=['GET'])
+    def my_groups_with_products(self, request):
+        """
+        Get current user's groups with all products in each group
+        Perfect for displaying seller's grouped products
+        
+        Query parameters:
+        - status: Filter groups by active/inactive
+        - approved_only: Show only approved products (default: false for owners)
+        
+        Returns groups with nested products for easy display
+        """
+        print(f"DEBUG my_groups_with_products: User: {request.user}")
+        
+        # Get user's groups
+        queryset = ProductGroup.objects.filter(created_by=request.user).select_related('created_by')
+        
+        # Filter by status if provided
+        status_param = request.query_params.get('status')
+        if status_param == 'active':
+            queryset = queryset.filter(is_active=True)
+        elif status_param == 'inactive':
+            queryset = queryset.filter(is_active=False)
+        
+        # Check if we should show only approved products
+        approved_only = request.query_params.get('approved_only', 'false').lower() == 'true'
+        
+        print(f"DEBUG my_groups_with_products: Found {queryset.count()} groups")
+        
+        # Build response with groups and their products
+        groups_data = []
+        for group in queryset:
+            # Get products for this group
+            if approved_only:
+                products = group.get_approved_products()
+            else:
+                products = group.products.filter(is_active=True)
+            
+            # Apply subscription-based ordering to products
+            from transactions.models import Subscription
+            from django.db.models import OuterRef, Subquery, Case, When, Value, IntegerField, Avg, Max, Count
+            from django.utils import timezone
+            
+            active_sub_qs = Subscription.objects.filter(
+                user=OuterRef('seller'),
+                status='ACTIVE',
+                end_date__gt=timezone.now()
+            ).order_by('-end_date')
+            
+            products = products.annotate(
+                package_name=Subquery(active_sub_qs.values('package__name')[:1])
+            ).annotate(
+                seller_boost=Case(
+                    When(package_name='Platinum Subscription', then=Value(40)),
+                    When(package_name='Gold Subscription', then=Value(30)),
+                    When(package_name='Silver Subscription', then=Value(20)),
+                    When(package_name='Basic Subscription', then=Value(10)),
+                    default=Value(0),
+                    output_field=IntegerField(),
+                ),
+                avg_rating=Avg('reviews__rating'),
+                max_rating=Max('reviews__rating'),
+                review_count=Count('reviews')
+            ).order_by('-seller_boost', '-is_featured', '-created_at')
+            
+            # Serialize products
+            products_serializer = ProductListSerializer(products, many=True)
+            
+            # Build group data with nested products
+            group_data = {
+                'id': group.id,
+                'name': group.name,
+                'description': group.description,
+                'is_active': group.is_active,
+                'is_featured': group.is_featured,
+                'display_order': group.display_order,
+                'product_count': group.get_product_count(),
+                'approved_product_count': group.get_approved_product_count(),
+                'created_at': group.created_at,
+                'updated_at': group.updated_at,
+                'products': products_serializer.data
+            }
+            
+            groups_data.append(group_data)
+            print(f"DEBUG my_groups_with_products: Group '{group.name}' has {len(products_serializer.data)} products")
+        
+        # Sort groups by display_order, then by created_at
+        groups_data.sort(key=lambda x: (x['display_order'], x['created_at']))
+        
+        return Response({
+            'count': len(groups_data),
+            'results': groups_data
+        })
+    
+    @action(detail=False, methods=['GET'])
+    def seller_groups(self, request):
+        """
+        Get product groups for a specific seller
+        
+        Query parameters:
+        - seller_id: ID of the seller (required)
+        - status: Filter by active/inactive status (optional)
+        
+        Example: /api/products/product-groups/seller-groups/?seller_id=123
+        """
+        seller_id = request.query_params.get('seller_id')
+        if not seller_id:
+            return Response(
+                {"detail": "seller_id parameter is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            # Verify seller exists
+            from accounts.models import User
+            seller = User.objects.get(id=seller_id)
+        except User.DoesNotExist:
+            return Response(
+                {"detail": f"Seller with ID {seller_id} does not exist"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Users can only view their own groups unless they're admin
+        if not request.user.is_admin and request.user != seller:
+            return Response(
+                {"detail": "You can only view your own product groups"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        queryset = self.filter_queryset(self.get_queryset())
+        
+        # Add status filtering if provided
+        status_param = request.query_params.get('status')
+        if status_param == 'active':
+            queryset = queryset.filter(is_active=True)
+        elif status_param == 'inactive':
+            queryset = queryset.filter(is_active=False)
+        
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductGroupListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        
+        serializer = ProductGroupListSerializer(queryset, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=False, methods=['GET'])
+    def featured(self, request):
+        """Return only featured product groups"""
+        queryset = self.filter_queryset(
+            self.get_queryset().filter(is_featured=True, is_active=True)
+        )
+        
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductGroupListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        
+        serializer = ProductGroupListSerializer(queryset, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['GET'])
+    def products(self, request, pk=None):
+        """
+        Get products in a specific group
+        
+        Query parameters:
+        - status: Filter products by status (PENDING, APPROVED, REJECTED)
+        - approved_only: Show only approved products (default: true for public, false for owners)
+        
+        Example: /api/products/product-groups/123/products/?approved_only=true
+        """
+        group = self.get_object()
+        user = request.user
+        
+        # Determine if we should show only approved products
+        approved_only = request.query_params.get('approved_only', 'true').lower() == 'true'
+        
+        # Group owners and admins can see all products, others see only approved
+        if user.is_authenticated and (user == group.created_by or user.is_admin):
+            if approved_only:
+                products = group.get_approved_products()
+            else:
+                products = group.products.all()
+        else:
+            # Public users always see only approved products
+            products = group.get_approved_products()
+        
+        # Apply status filtering if provided (only for owners/admins)
+        status_param = request.query_params.get('status')
+        if status_param and user.is_authenticated and (user == group.created_by or user.is_admin):
+            if status_param in ['PENDING', 'APPROVED', 'REJECTED']:
+                products = products.filter(status=status_param)
+        
+        # Apply subscription-based ordering (same as other product endpoints)
+        active_sub_qs = Subscription.objects.filter(
+            user=OuterRef('seller'),
+            status='ACTIVE',
+            end_date__gt=timezone.now()
+        ).order_by('-end_date')
+        
+        products = products.annotate(
+            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+        ).annotate(
+            seller_boost=Case(
+                When(package_name='Platinum Subscription', then=Value(40)),
+                When(package_name='Gold Subscription', then=Value(30)),
+                When(package_name='Silver Subscription', then=Value(20)),
+                When(package_name='Basic Subscription', then=Value(10)),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+            avg_rating=Avg('reviews__rating'),
+            max_rating=Max('reviews__rating'),
+            review_count=Count('reviews')
+        ).order_by('-seller_boost', '-is_featured', '-created_at')
+        
+        page = self.paginate_queryset(products)
+        if page is not None:
+            serializer = ProductListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        
+        serializer = ProductListSerializer(products, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['POST'])
+    def add_product(self, request, pk=None):
+        """
+        Add a product to this group
+        
+        Request body:
+        {
+            "product_id": 123
+        }
+        """
+        print(f"DEBUG add_product: User: {request.user}, Group ID: {pk}")
+        print(f"DEBUG add_product: Request data: {request.data}")
+        
+        group = self.get_object()
+        product_id = request.data.get('product_id')
+        
+        print(f"DEBUG add_product: Group: {group.name}, Created by: {group.created_by}")
+        print(f"DEBUG add_product: Product ID: {product_id}")
+        
+        if not product_id:
+            return Response(
+                {"detail": "product_id is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            product = Product.objects.get(id=product_id)
+            print(f"DEBUG add_product: Product found: {product.title}, Seller: {product.seller}")
+        except Product.DoesNotExist:
+            print(f"DEBUG add_product: Product {product_id} not found")
+            return Response(
+                {"detail": "Product not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Check if user owns the group (must own the group unless admin)
+        if not request.user.is_admin and group.created_by != request.user:
+            print(f"DEBUG add_product: User doesn't own group")
+            return Response(
+                {"detail": "You can only add products to your own groups"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        # Check if user can add this product (must own the product unless admin)
+        if not request.user.is_admin and product.seller != request.user:
+            print(f"DEBUG add_product: User doesn't own product")
+            return Response(
+                {"detail": "You can only add your own products to groups"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        # Check if product is already in the group
+        if group.products.filter(id=product.id).exists():
+            print(f"DEBUG add_product: Product already in group")
+            return Response(
+                {"detail": f"Product '{product.title}' is already in group '{group.name}'"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Add product to group
+        group.products.add(product)
+        
+        # Verify it was added
+        product_count = group.products.count()
+        print(f"DEBUG add_product: Product added successfully. Total products in group: {product_count}")
+        
+        return Response(
+            {
+                "detail": f"Product '{product.title}' added to group '{group.name}'",
+                "group_id": group.id,
+                "product_id": product.id,
+                "total_products": product_count
+            },
+            status=status.HTTP_200_OK
+        )
+    
+    @action(detail=True, methods=['POST'])
+    def remove_product(self, request, pk=None):
+        """
+        Remove a product from this group
+        
+        Request body:
+        {
+            "product_id": 123
+        }
+        """
+        print(f"DEBUG remove_product: User: {request.user}, Group ID: {pk}")
+        print(f"DEBUG remove_product: Request data: {request.data}")
+        
+        group = self.get_object()
+        product_id = request.data.get('product_id')
+        
+        print(f"DEBUG remove_product: Group: {group.name}, Created by: {group.created_by}")
+        print(f"DEBUG remove_product: Product ID: {product_id}")
+        
+        if not product_id:
+            return Response(
+                {"detail": "product_id is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            product = Product.objects.get(id=product_id)
+            print(f"DEBUG remove_product: Product found: {product.title}")
+        except Product.DoesNotExist:
+            print(f"DEBUG remove_product: Product {product_id} not found")
+            return Response(
+                {"detail": "Product not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Check if user owns the group (must own the group unless admin)
+        if not request.user.is_admin and group.created_by != request.user:
+            print(f"DEBUG remove_product: User doesn't own group")
+            return Response(
+                {"detail": "You can only remove products from your own groups"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        # Check if product is actually in the group
+        if not group.products.filter(id=product.id).exists():
+            print(f"DEBUG remove_product: Product not in group")
+            return Response(
+                {"detail": f"Product '{product.title}' is not in group '{group.name}'"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Remove product from group
+        group.products.remove(product)
+        
+        # Verify it was removed
+        product_count = group.products.count()
+        print(f"DEBUG remove_product: Product removed successfully. Total products in group: {product_count}")
+        
+        return Response(
+            {
+                "detail": f"Product '{product.title}' removed from group '{group.name}'",
+                "group_id": group.id,
+                "product_id": product.id,
+                "total_products": product_count
+            },
+            status=status.HTTP_200_OK
+        )
+    
+    @action(detail=False, methods=['GET'], permission_classes=[AllowAny])
+    def browse(self, request):
+        """
+        Public endpoint for browsing all active product groups from all sellers
+        Similar to product browsing - allows users to discover and buy from grouped products
+        
+        Query parameters:
+        - search: Search in group name and description
+        - seller: Filter by seller ID
+        - featured: Filter featured groups (true/false)
+        - ordering: Order by name, display_order, created_at (add - for desc)
+        
+        Example: /api/products/product-groups/browse/?featured=true&search=electronics
+        """
+        # Get all active groups from all sellers (public browsing)
+        queryset = ProductGroup.objects.filter(is_active=True).select_related('created_by')
+        
+        # Apply search filter
+        search = request.query_params.get('search')
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search) | Q(description__icontains=search)
+            )
+        
+        # Filter by seller if provided
+        seller_id = request.query_params.get('seller')
+        if seller_id:
+            try:
+                queryset = queryset.filter(created_by_id=seller_id)
+            except ValueError:
+                return Response(
+                    {"detail": "Invalid seller ID"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        
+        # Filter by featured status
+        featured = request.query_params.get('featured')
+        if featured is not None:
+            if featured.lower() == 'true':
+                queryset = queryset.filter(is_featured=True)
+            elif featured.lower() == 'false':
+                queryset = queryset.filter(is_featured=False)
+        
+        # Apply ordering
+        ordering = request.query_params.get('ordering', '-created_at')
+        valid_orderings = ['name', '-name', 'display_order', '-display_order', 'created_at', '-created_at']
+        if ordering in valid_orderings:
+            queryset = queryset.order_by(ordering)
+        else:
+            queryset = queryset.order_by('-created_at')
+        
+        # Only show groups that have approved products
+        queryset = queryset.annotate(
+            approved_product_count=Count('products', filter=Q(products__status='APPROVED', products__is_active=True))
+        ).filter(approved_product_count__gt=0)
+        
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = ProductGroupListSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        
+        serializer = ProductGroupListSerializer(queryset, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['GET'], permission_classes=[AllowAny])
+    def browse_products(self, request, pk=None):
+        """
+        Public endpoint for viewing products in a specific group
+        Allows users to see and buy products from any seller's group
+        
+        Query parameters:
+        - search: Search in product title and description
+        - category: Filter by category ID
+        - min_price: Minimum price filter (if products had prices)
+        - ordering: Order products (default: subscription-based ordering)
+        
+        Example: /api/products/product-groups/123/browse_products/?search=laptop
+        """
+        try:
+            group = ProductGroup.objects.select_related('created_by').get(
+                id=pk, 
+                is_active=True
+            )
+        except ProductGroup.DoesNotExist:
+            return Response(
+                {"detail": "Product group not found or not active"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Get only approved and active products from the group
+        products = group.products.filter(
+            status='APPROVED',
+            is_active=True
+        ).select_related('seller', 'category').prefetch_related('images', 'reviews')
+        
+        # Apply search filter
+        search = request.query_params.get('search')
+        if search:
+            products = products.filter(
+                Q(title__icontains=search) | 
+                Q(description__icontains=search) |
+                Q(keywords__icontains=search)
+            )
+        
+        # Filter by category if provided
+        category_id = request.query_params.get('category')
+        if category_id:
+            try:
+                products = products.filter(category_id=category_id)
+            except ValueError:
+                return Response(
+                    {"detail": "Invalid category ID"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        
+        # Apply subscription-based ordering (same as other product endpoints)
+        from transactions.models import Subscription
+        from django.db.models import OuterRef, Subquery, Case, When, Value, IntegerField, Avg, Max, Count
+        from django.utils import timezone
+        
+        active_sub_qs = Subscription.objects.filter(
+            user=OuterRef('seller'),
+            status='ACTIVE',
+            end_date__gt=timezone.now()
+        ).order_by('-end_date')
+        
+        products = products.annotate(
+            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+        ).annotate(
+            seller_boost=Case(
+                When(package_name='Platinum Subscription', then=Value(40)),
+                When(package_name='Gold Subscription', then=Value(30)),
+                When(package_name='Silver Subscription', then=Value(20)),
+                When(package_name='Basic Subscription', then=Value(10)),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+            avg_rating=Avg('reviews__rating'),
+            max_rating=Max('reviews__rating'),
+            review_count=Count('reviews')
+        ).order_by('-seller_boost', '-is_featured', '-created_at')
+        
+        # Custom ordering if provided
+        ordering = request.query_params.get('ordering')
+        if ordering:
+            valid_orderings = ['title', '-title', 'created_at', '-created_at', 'view_count', '-view_count']
+            if ordering in valid_orderings:
+                products = products.order_by(ordering)
+        
+        page = self.paginate_queryset(products)
+        if page is not None:
+            serializer = ProductListSerializer(page, many=True)
+            response_data = self.get_paginated_response(serializer.data).data
+            # Add group information to the response
+            response_data['group_info'] = {
+                'id': group.id,
+                'name': group.name,
+                'description': group.description,
+                'seller': {
+                    'id': group.created_by.id,
+                    'company_name': group.created_by.company_name,
+                    'email': group.created_by.email
+                }
+            }
+            return Response(response_data)
+        
+        serializer = ProductListSerializer(products, many=True)
+        return Response({
+            'group_info': {
+                'id': group.id,
+                'name': group.name,
+                'description': group.description,
+                'seller': {
+                    'id': group.created_by.id,
+                    'company_name': group.created_by.company_name,
+                    'email': group.created_by.email
+                }
+            },
+            'results': serializer.data
+        })

@@ -10,10 +10,13 @@ from .utils import generate_unique_atlas_id
 import phonenumbers
 from django.db import models
 from django.utils import timezone
-from companies.serializers import CompanySerializer
+from companies.serializers import CompanySerializer, CompanyAddressSerializer
+from companies.models import Company, CompanyAddress
 import requests
 from django.core.files.base import ContentFile
 from urllib.parse import urlparse
+from decimal import Decimal
+from .models import ReferralEarning, ReferralSettings
 
 User = get_user_model()
 
@@ -101,24 +104,13 @@ class CompleteRegistrationSerializer(CountryFieldMixin, serializers.ModelSeriali
         if referral_code:
             try:
                 referring_agent = User.objects.get(
-                    referral_code=referral_code,
-                    is_agent=True,
-                    is_agent_active=True,
-                    referral_link_active=True,
-                    referral_link_payment_status='PAID'
+                    referral_code=referral_code
                 )
-                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
-                    raise serializers.ValidationError({"referral_code": "This referral code has expired"})
+                # Referral codes are now free and never expire
                 user.agent_referred_by = referring_agent
                 user.referred_by_code = referral_code
                 user.save()
-                ReferralEarning.objects.create(
-                    agent=referring_agent,
-                    referred_user=user,
-                    earning_type='SIGNUP',
-                    amount=1000,
-                    description=f"Signup bonus for referring user {user.email}"
-                )
+                # No earnings created on signup - only on subscription purchase
             except User.DoesNotExist:
                 raise serializers.ValidationError({"referral_code": "Invalid or inactive referral code"})
         
@@ -191,12 +183,16 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
         return attrs
         
     def update(self, instance, validated_data):
+        # Extract potential company addresses payload before updating user fields
+        addresses_payload = validated_data.pop('company_addresses', None)
+
         # Update and return the instance, including profile fields
         # Core profile fields
         instance.title = validated_data.get('title', instance.title)
         instance.full_name = validated_data.get('full_name', instance.full_name)
         instance.company_name = validated_data.get('company_name', instance.company_name)
         instance.country = validated_data.get('country', instance.country)
+        instance.state = validated_data.get('state', instance.state)
         instance.phone_number = validated_data.get('phone_number', instance.phone_number)
         instance.business_type = validated_data.get('business_type', instance.business_type)
         instance.is_email_verified = validated_data.get('is_email_verified', instance.is_email_verified)
@@ -219,6 +215,50 @@ class UserSerializer(CountryFieldMixin, serializers.ModelSerializer):
             instance.position = validated_data.get('position')
 
         instance.save()
+
+        # Handle company addresses upsert if provided
+        if addresses_payload is not None:
+            # Ensure company exists for this user
+            company = getattr(instance, 'company', None)
+            if company is None:
+                # Create a bare-minimum company if missing
+                company = Company.objects.create(user=instance, company_name=instance.company_name or instance.full_name or instance.email)
+
+            # Validate each address dict using CompanyAddressSerializer
+            valid_items = []
+            for item in addresses_payload:
+                # Allow id in payload for updates
+                address_id = item.get('id')
+                if address_id:
+                    try:
+                        addr_obj = CompanyAddress.objects.get(id=address_id, company=company)
+                    except CompanyAddress.DoesNotExist:
+                        # Ignore unknown ids to prevent cross-company updates
+                        addr_obj = None
+                else:
+                    addr_obj = None
+
+                serializer = CompanyAddressSerializer(instance=addr_obj, data=item, partial=bool(addr_obj))
+                serializer.is_valid(raise_exception=True)
+                valid_items.append((addr_obj, serializer))
+
+            # Apply changes: create/update provided items, then delete removed ones (replace-all semantics)
+            kept_ids = []
+            for addr_obj, serializer in valid_items:
+                if addr_obj is None:
+                    new_addr = serializer.save(company=company)
+                    kept_ids.append(new_addr.id)
+                else:
+                    updated_addr = serializer.save()
+                    kept_ids.append(updated_addr.id)
+
+            # Delete addresses not present in the new list
+            if kept_ids:
+                CompanyAddress.objects.filter(company=company).exclude(id__in=kept_ids).delete()
+            else:
+                # If an empty list was provided, remove all addresses
+                CompanyAddress.objects.filter(company=company).delete()
+
         return instance 
 
     def get_profile_image_url(self, obj):
@@ -315,10 +355,15 @@ class UpdateUserSerializer(UserSerializer):
     """
     Serializer for updating user profile information.
     """
+    company_addresses = serializers.ListField(
+        child=serializers.DictField(), write_only=True, required=False,
+        help_text="Optional: full list of company addresses to upsert (replace-all)."
+    )
+    
     class Meta(UserSerializer.Meta):
         fields = ('title', 'full_name', 'company_name', 'country', 'state', 'phone_number', 
                  'business_type', 'profile_image', 'website', 'backup_email', 'alternative_email',
-                 'department', 'social_media_contact', 'position')
+                 'department', 'social_media_contact', 'position', 'company_addresses')
         read_only_fields = ()
 
 class PreRegistrationSerializer(serializers.ModelSerializer):
@@ -343,7 +388,7 @@ class AgentApplicationSerializer(serializers.ModelSerializer):
         model = AgentApplication
         fields = [
             'id', 'first_name', 'last_name', 'phone_number', 'email', 
-            'address', 'bank_name', 'account_number', 'id_type', 
+            'address', 'state', 'bank_name', 'account_number', 'id_type', 
             'id_number', 'id_document', 'id_document_url', 'status', 'submitted_at', 
             'updated_at', 'rejection_reason', 'referral_code'
         ]
@@ -372,14 +417,9 @@ class AgentApplicationSerializer(serializers.ModelSerializer):
         if value:
             try:
                 referring_agent = User.objects.get(
-                    referral_code=value,
-                    is_agent=True,
-                    is_agent_active=True,
-                    referral_link_active=True,
-                    referral_link_payment_status='PAID'
+                    referral_code=value
                 )
-                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
-                    raise serializers.ValidationError("This referral code has expired")
+                # Referral codes are now free and never expire
                 return value
             except User.DoesNotExist:
                 raise serializers.ValidationError("Invalid or inactive referral code")
@@ -402,24 +442,13 @@ class AgentApplicationSerializer(serializers.ModelSerializer):
         if referral_code and not user.agent_referred_by:
             try:
                 referring_agent = User.objects.get(
-                    referral_code=referral_code,
-                    is_agent=True,
-                    is_agent_active=True,
-                    referral_link_active=True,
-                    referral_link_payment_status='PAID'
+                    referral_code=referral_code
                 )
-                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
-                    raise serializers.ValidationError({"referral_code": "This referral code has expired"})
+                # Referral codes are now free and never expire
                 user.agent_referred_by = referring_agent
                 user.referred_by_code = referral_code
                 user.save()
-                ReferralEarning.objects.create(
-                    agent=referring_agent,
-                    referred_user=user,
-                    earning_type='SIGNUP',
-                    amount=1000,
-                    description=f"Signup bonus for referring user {user.email}"
-                )
+                # No earnings created on signup - only on subscription purchase
             except User.DoesNotExist:
                 raise serializers.ValidationError({"referral_code": "Invalid or inactive referral code"})
         
@@ -541,24 +570,13 @@ class AdminAgentApplicationSerializer(serializers.ModelSerializer):
         if referral_code and not user.agent_referred_by:
             try:
                 referring_agent = User.objects.get(
-                    referral_code=referral_code,
-                    is_agent=True,
-                    is_agent_active=True,
-                    referral_link_active=True,
-                    referral_link_payment_status='PAID'
+                    referral_code=referral_code
                 )
-                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
-                    raise serializers.ValidationError({"referral_code": "This referral code has expired"})
+                # Referral codes are now free and never expire
                 user.agent_referred_by = referring_agent
                 user.referred_by_code = referral_code
                 user.save()
-                ReferralEarning.objects.create(
-                    agent=referring_agent,
-                    referred_user=user,
-                    earning_type='SIGNUP',
-                    amount=1000,
-                    description=f"Signup bonus for referring user {user.email}"
-                )
+                # No earnings created on signup - only on subscription purchase
             except User.DoesNotExist:
                 raise serializers.ValidationError({"referral_code": "Invalid or inactive referral code"})
         
@@ -623,6 +641,9 @@ class AgentApplicationResponseSerializer(serializers.ModelSerializer):
             user.is_agent_active = True
             user.agent_approved_at = timezone.now()
             user.agent_approved_by = admin
+            # Copy state from agent application to user profile for chat room registration
+            if instance.state:
+                user.state = instance.state
             if instance.created_by and instance.created_by.is_agent and instance.created_by != user:
                 user.agent_referred_by = instance.created_by
             user.save()
@@ -1269,24 +1290,13 @@ class UserRegistrationSerializer(serializers.ModelSerializer):
         if referral_code:
             try:
                 referring_agent = User.objects.get(
-                    referral_code=referral_code,
-                    is_agent=True,
-                    is_agent_active=True,
-                    referral_link_active=True,
-                    referral_link_payment_status='PAID'
+                    referral_code=referral_code
                 )
-                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
-                    raise serializers.ValidationError({"referral_code": "This referral code has expired"})
+                # Referral codes are now free and never expire
                 user.agent_referred_by = referring_agent
                 user.referred_by_code = referral_code
                 user.save()
-                ReferralEarning.objects.create(
-                    agent=referring_agent,
-                    referred_user=user,
-                    earning_type='SIGNUP',
-                    amount=1000,
-                    description=f"Signup bonus for referring user {user.email}"
-                )
+                # No earnings created on signup - only on subscription purchase
             except User.DoesNotExist:
                 raise serializers.ValidationError({"referral_code": "Invalid or inactive referral code"})
         
@@ -1308,21 +1318,24 @@ class ReferralEarningSerializer(serializers.ModelSerializer):
 class AgentReferralStatsSerializer(serializers.ModelSerializer):
     total_referrals = serializers.SerializerMethodField()
     active_referrals = serializers.SerializerMethodField()
-    total_earnings = serializers.DecimalField(source='total_referral_earnings', max_digits=10, decimal_places=2, read_only=True)
+    total_earnings = serializers.SerializerMethodField()
     pending_earnings = serializers.SerializerMethodField()
     referral_link = serializers.SerializerMethodField()
     monthly_stats = serializers.SerializerMethodField()
     earnings_by_type = serializers.SerializerMethodField()
-    link_status = serializers.SerializerMethodField()
     recent_referrals = serializers.SerializerMethodField()
+    sub_agents_count = serializers.SerializerMethodField()
+    super_agent_info = serializers.SerializerMethodField()
+    multi_level_stats = serializers.SerializerMethodField()
     
     class Meta:
         model = User
         fields = [
-            'id', 'referral_code', 'referral_link_active', 'referral_link_expires_at',
-            'referral_link_payment_status', 'total_earnings', 'pending_earnings',
+            'id', 'referral_code', 'total_earnings', 'pending_earnings',
             'total_referrals', 'active_referrals', 'referral_link', 'monthly_stats',
-            'earnings_by_type', 'link_status', 'recent_referrals'
+            'earnings_by_type', 'recent_referrals', 'is_super_agent',
+            'super_agent', 'can_use_super_agent_code', 'super_agent_joined_at',
+            'promoted_to_super_at', 'sub_agents_count', 'super_agent_info', 'multi_level_stats'
         ]
         read_only_fields = fields
     
@@ -1330,11 +1343,20 @@ class AgentReferralStatsSerializer(serializers.ModelSerializer):
         return User.objects.filter(agent_referred_by=obj).count()
     
     def get_active_referrals(self, obj):
+        # Count active referred users regardless of whether they are agents yet.
+        # This better reflects “active signups” while still keeping total_referrals stable at 1
+        # even if a user later becomes an agent.
         return User.objects.filter(
             agent_referred_by=obj,
-            is_agent=True,
-            is_agent_active=True
+            is_active=True
         ).count()
+    
+    def get_total_earnings(self, obj):
+        # Calculate total earnings dynamically from PAID referral earnings
+        return ReferralEarning.objects.filter(
+            agent=obj,
+            payment_status='PAID'
+        ).aggregate(total=models.Sum('amount'))['total'] or 0
     
     def get_pending_earnings(self, obj):
         return ReferralEarning.objects.filter(
@@ -1343,11 +1365,13 @@ class AgentReferralStatsSerializer(serializers.ModelSerializer):
         ).aggregate(total=models.Sum('amount'))['total'] or 0
     
     def get_referral_link(self, obj):
-        if obj.referral_code and obj.referral_link_active:
-            request = self.context.get('request')
-            if request:
-                domain = request.build_absolute_uri('/').rstrip('/')
-                return f"{domain}/register/?ref={obj.referral_code}"
+        if obj.referral_code:
+            from django.conf import settings
+            try:
+                return f"{settings.FRONTEND_URL}/auth/register?ref={obj.referral_code}"
+            except AttributeError:
+                # Fallback if FRONTEND_URL not set
+                return f"/auth/register?ref={obj.referral_code}"
         return None
     
     def get_monthly_stats(self, obj):
@@ -1377,32 +1401,6 @@ class AgentReferralStatsSerializer(serializers.ModelSerializer):
             } for item in earnings
         }
     
-    def get_link_status(self, obj):
-        if not obj.referral_link_active:
-            return {
-                'status': 'inactive',
-                'message': 'Referral link is not active. Please make a payment to activate.'
-            }
-        
-        if obj.referral_link_expires_at:
-            now = timezone.now()
-            if obj.referral_link_expires_at < now:
-                return {
-                    'status': 'expired',
-                    'message': 'Your referral link has expired. Please renew to continue.'
-                }
-            
-            days_left = (obj.referral_link_expires_at - now).days
-            return {
-                'status': 'active',
-                'message': f'Your referral link is active with {days_left} days remaining.',
-                'days_remaining': days_left
-            }
-        
-        return {
-            'status': 'unknown',
-            'message': 'Unable to determine link status.'
-        }
     
     def get_recent_referrals(self, obj):
         recent = User.objects.filter(
@@ -1419,17 +1417,105 @@ class AgentReferralStatsSerializer(serializers.ModelSerializer):
             'is_agent': user['is_agent'],
             'is_agent_active': user['is_agent_active']
         } for user in recent]
+    
+    def get_sub_agents_count(self, obj):
+        """Get count of sub-agents under this super agent"""
+        if obj.is_super_agent:
+            return User.objects.filter(super_agent=obj, is_agent=True).count()
+        return 0
+    
+    def get_super_agent_info(self, obj):
+        """Get super agent information if this agent belongs to one"""
+        if obj.super_agent:
+            return {
+                'id': obj.super_agent.id,
+                'email': obj.super_agent.email,
+                'full_name': obj.super_agent.full_name,
+                'referral_code': obj.super_agent.referral_code,
+                'joined_at': obj.super_agent_joined_at
+            }
+        return None
+    
+    def get_multi_level_stats(self, obj):
+        """Get referral statistics - simplified for subscription-based system"""
+        from .models import ReferralEarning
+        
+        # Get all earnings for this agent
+        all_earnings = ReferralEarning.objects.filter(agent=obj)
+        subscription_earnings = all_earnings.filter(earning_type='SUBSCRIPTION_PURCHASE')
+        
+        # Determine user type for earning percentage
+        user_type = 'Regular User'
+        if hasattr(obj, 'is_super_agent') and obj.is_super_agent:
+            user_type = 'Super Agent'
+        elif hasattr(obj, 'super_agent') and obj.super_agent:
+            user_type = 'Sub Agent'
+        
+        stats = {
+            'user_type': user_type,
+            'total_subscription_earnings': float(subscription_earnings.aggregate(
+                total=models.Sum('amount'))['total'] or 0),
+            'subscription_conversions': subscription_earnings.count(),
+            'total_referred_users': User.objects.filter(agent_referred_by=obj).count(),
+            'active_referred_users': User.objects.filter(
+                agent_referred_by=obj, is_active=True).count(),
+            'referred_users_with_subscriptions': subscription_earnings.values(
+                'referred_user').distinct().count(),
+            'conversion_rate': 0
+        }
+        
+        # Calculate conversion rate
+        if stats['total_referred_users'] > 0:
+            stats['conversion_rate'] = round(
+                (stats['referred_users_with_subscriptions'] / stats['total_referred_users']) * 100, 1)
+        
+        return stats
 
 class ReferralLinkPaymentSerializer(serializers.Serializer):
     payment_duration = serializers.IntegerField(min_value=1, help_text='Duration in months')
+    payment_method = serializers.ChoiceField(
+        choices=[('wallet', 'Wallet'), ('paystack', 'Paystack')],
+        default='paystack'
+    )
+    callback_url = serializers.URLField(required=False, help_text='Callback URL for Paystack payment')
     payment_amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     
     def validate(self, attrs):
-        # Here you would calculate the payment amount based on duration
-        # This is just an example - adjust the pricing as needed
-        months = attrs['payment_duration']
-        attrs['payment_amount'] = months * 5000  # 5000 per month
-        return attrs
+        try:
+            # Calculate the payment amount based on duration and settings
+            months = attrs['payment_duration']
+            settings_obj = ReferralSettings.get_solo()
+            monthly_rate = Decimal(settings_obj.monthly_rate)
+
+            # Determine if this is an extension (eligible for discount)
+            request = self.context.get('request') if hasattr(self, 'context') else None
+            user = getattr(request, 'user', None)
+            is_extension = False
+            # Referral codes are now free - no extension discounts needed
+            is_extension = False
+            
+            if False:  # Disabled - no extension discounts for free referral codes
+                discount = Decimal(settings_obj.extension_discount_percent) / Decimal('100')
+                effective_rate = (monthly_rate * (Decimal('1') - discount)).quantize(Decimal('1.00'))
+            else:
+                effective_rate = monthly_rate
+
+            attrs['payment_amount'] = (effective_rate * Decimal(months)).quantize(Decimal('1.00'))
+            
+            # Require callback_url for Paystack payments
+            if attrs.get('payment_method') == 'paystack' and not attrs.get('callback_url'):
+                raise serializers.ValidationError({
+                    'callback_url': 'Callback URL is required for Paystack payments.'
+                })
+            
+            return attrs
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"ReferralLinkPaymentSerializer validation error: {str(e)}")
+            raise serializers.ValidationError({
+                'non_field_errors': [f'Validation error: {str(e)}']
+            })
 
 class RegistrationSerializer(CountryFieldMixin, serializers.ModelSerializer):
     password = serializers.CharField(write_only=True)
@@ -1450,14 +1536,9 @@ class RegistrationSerializer(CountryFieldMixin, serializers.ModelSerializer):
         if value:
             try:
                 referring_agent = User.objects.get(
-                    referral_code=value,
-                    is_agent=True,
-                    is_agent_active=True,
-                    referral_link_active=True,
-                    referral_link_payment_status='PAID'
+                    referral_code=value
                 )
-                if referring_agent.referral_link_expires_at and referring_agent.referral_link_expires_at < timezone.now():
-                    raise serializers.ValidationError("This referral code has expired")
+                # Referral codes are now free and never expire
                 return value
             except User.DoesNotExist:
                 raise serializers.ValidationError("Invalid or inactive referral code")
@@ -1512,11 +1593,14 @@ class AgentUserRegistrationSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['email', 'password', 'confirm_password', 'full_name', 'phone_number', 'country', 'atlas_id']
+        fields = ['email', 'password', 'confirm_password', 'full_name', 'company_name', 'business_type', 'phone_number', 'country', 'state', 'atlas_id']
         extra_kwargs = {
             'phone_number': {'required': True},
             'country': {'required': True},
-            'full_name': {'required': True}
+            'full_name': {'required': True},
+            'company_name': {'required': True},
+            'business_type': {'required': True},
+            'state': {'required': False, 'allow_blank': True, 'allow_null': True}
         }
 
     def validate(self, data):
@@ -1541,12 +1625,20 @@ class AgentUserRegistrationSerializer(serializers.ModelSerializer):
 
         # Create user instance
         user = User.objects.create_user(
+            username=validated_data['email'],  # Use email as username
             email=validated_data['email'],
             password=validated_data['password'],
             full_name=validated_data['full_name'],
+            company_name=validated_data['company_name'],
+            business_type=validated_data['business_type'],
             phone_number=validated_data['phone_number'],
             country=validated_data['country'],
             atlas_id=atlas_id,
             is_active=True
         )
+        
+        # Set state separately if provided
+        if validated_data.get('state'):
+            user.state = validated_data['state']
+            user.save()
         return user

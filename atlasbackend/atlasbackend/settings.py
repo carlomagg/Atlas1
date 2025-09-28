@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     'django_countries',
     'phonenumber_field',
     'django_filters',
+    'channels',
     # Local apps
     'accounts',
     'admin_portal',
@@ -66,6 +67,8 @@ INSTALLED_APPS = [
     'messaging',
     'transactions',
     'companies',
+    'services',
+    'chat_support',
 ]
 
 # Phone number parsing defaults
@@ -83,6 +86,7 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
      'whitenoise.middleware.WhiteNoiseMiddleware',
     'atlasbackend.middleware.CloudinaryCSPMiddleware',
+    'transactions.middleware.AutoExpireMiddleware',  # Auto-expire badges
 ]
 
 # Custom user model
@@ -182,6 +186,28 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = 'atlasbackend.wsgi.application'
+ASGI_APPLICATION = 'atlasbackend.asgi.application'
+
+# Channels configuration
+CHANNEL_LAYERS = {
+    'default': {
+        'BACKEND': 'channels_redis.core.RedisChannelLayer',
+        'CONFIG': {
+            "hosts": [('127.0.0.1', 6379)],
+        },
+    },
+}
+
+# Fallback to InMemory if Redis is not available
+try:
+    import redis
+    redis.Redis(host='127.0.0.1', port=6379, db=0).ping()
+except:
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels.layers.InMemoryChannelLayer',
+        },
+    }
 
 
 # Database
@@ -279,6 +305,10 @@ STATICFILES_STORAGE = "whitenoise.storage.CompressedManifestStaticFilesStorage"
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+# Paystack Configuration
+PAYSTACK_SECRET_KEY = env('PAYSTACK_SECRET_KEY', default='')
+PAYSTACK_PUBLIC_KEY = env('PAYSTACK_PUBLIC_KEY', default='')
+
 # Logging Configuration
 LOGGING = {
     'version': 1,
@@ -301,5 +331,12 @@ LOGGING = {
             'handlers': ['console', 'file'],
             'level': 'DEBUG',
         },
+        'transactions': {
+            'handlers': ['console', 'file'],
+            'level': 'DEBUG',
+        },
     },
 }
+
+# Frontend URL configuration
+FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:5173')

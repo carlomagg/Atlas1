@@ -10,7 +10,7 @@ from django.utils.safestring import mark_safe
 from django.db import models
 from .models import (
     User, PreRegistration, AgentApplication, BusinessVerification, 
-    BusinessOwner, ReferralEarning
+    BusinessOwner, ReferralEarning, Subscriber, ReferralSettings
 )
 from .utils import generate_unique_atlas_id, generate_referral_code
 from django.contrib import messages
@@ -157,6 +157,10 @@ def approve_agent_applications(modeladmin, request, queryset):
         user.agent_approved_at = timezone.now()
         user.agent_approved_by = request.user
         
+        # Copy state from agent application to user profile for chat room registration
+        if application.state:
+            user.state = application.state
+        
         # Set referrer if applicable
         if application.created_by and application.created_by.is_agent and application.created_by != user:
             user.agent_referred_by = application.created_by
@@ -220,8 +224,8 @@ class AgentApplicationInline(admin.TabularInline):
     model = AgentApplication
     fk_name = 'user'  # Specify which foreign key to use
     extra = 0
-    fields = ('status', 'first_name', 'last_name', 'submitted_at', 'processed_at', 'processed_by')
-    readonly_fields = ('status', 'first_name', 'last_name', 'submitted_at', 'processed_at', 'processed_by')
+    fields = ('status', 'first_name', 'last_name', 'state', 'submitted_at', 'processed_at', 'processed_by')
+    readonly_fields = ('status', 'first_name', 'last_name', 'state', 'submitted_at', 'processed_at', 'processed_by')
     can_delete = False
     max_num = 0  # Don't allow adding new applications through this inline
     verbose_name_plural = 'Agent Applications History'
@@ -260,9 +264,9 @@ class BusinessOwnerInline(admin.StackedInline):
     photo_id_preview.short_description = "Photo ID Preview"
 
 class ReferralEarningAdmin(admin.ModelAdmin):
-    list_display = ('agent', 'referred_user', 'earning_type', 'amount', 'payment_status', 'created_at', 'paid_at')
+    list_display = ('agent', 'referred_user', 'earning_type', 'amount', 'payment_status', 'subscription_reference', 'earning_percentage', 'created_at', 'paid_at')
     list_filter = ('earning_type', 'payment_status', 'created_at', 'paid_at')
-    search_fields = ('agent__email', 'referred_user__email', 'agent__atlas_id', 'referred_user__atlas_id')
+    search_fields = ('agent__email', 'referred_user__email', 'agent__atlas_id', 'referred_user__atlas_id', 'referral_code_used', 'subscription_reference')
     readonly_fields = ('created_at',)
     ordering = ('-created_at',)
     
@@ -270,8 +274,20 @@ class ReferralEarningAdmin(admin.ModelAdmin):
         ('Referral Information', {
             'fields': ('agent', 'referred_user', 'earning_type')
         }),
+        ('Subscription Details', {
+            'fields': ('subscription_reference', 'subscription_amount', 'earning_percentage'),
+            'classes': ('collapse',),
+        }),
+        ('Referral Tracking', {
+            'fields': ('referral_code_used',),
+            'classes': ('collapse',),
+        }),
         ('Payment Details', {
-            'fields': ('amount', 'payment_status', 'paid_at')
+            'fields': ('amount', 'payment_status', 'paid_at', 'transaction_reference')
+        }),
+        ('Additional Info', {
+            'fields': ('description',),
+            'classes': ('collapse',),
         }),
         ('Timestamps', {
             'fields': ('created_at',)
@@ -296,15 +312,15 @@ class ReferralInline(admin.TabularInline):
 
 @admin.register(AgentApplication)
 class AgentApplicationAdmin(admin.ModelAdmin):
-    list_display = ('user', 'first_name', 'last_name', 'status', 'submitted_at', 'processed_at')
-    list_filter = ('status', 'submitted_at', 'processed_at')
-    search_fields = ('user__email', 'first_name', 'last_name', 'email')
+    list_display = ('user', 'first_name', 'last_name', 'state', 'status', 'submitted_at', 'processed_at')
+    list_filter = ('status', 'state', 'submitted_at', 'processed_at')
+    search_fields = ('user__email', 'first_name', 'last_name', 'email', 'state')
     readonly_fields = ('submitted_at',)
     actions = [approve_agent_applications, reject_agent_applications]
 
     fieldsets = (
         ('Application Information', {
-            'fields': ('user', 'first_name', 'last_name', 'phone_number', 'email', 'address', 'referral_code_used')
+            'fields': ('user', 'first_name', 'last_name', 'phone_number', 'email', 'address', 'state', 'referral_code_used')
         }),
         ('Bank Information', {
             'fields': ('bank_name', 'account_number')
@@ -360,8 +376,8 @@ class CustomUserAdmin(BaseUserAdmin):
     add_form = UserCreationForm
 
     list_display = ('email', 'atlas_id', 'full_name', 'state', 'referral_code', 'is_admin', 'is_agent', 'is_agent_active', 
-                   'business_verification_status', 'referral_link_status', 'total_earnings', 'is_active', 'is_staff')
-    list_filter = ('is_admin', 'is_agent', 'is_agent_active', 'business_verification_status', 'referral_link_active', 'country', 'state',
+                   'is_super_agent', 'business_verification_status', 'total_earnings', 'is_active', 'is_staff')
+    list_filter = ('is_admin', 'is_agent', 'is_agent_active', 'is_super_agent', 'business_verification_status', 'country', 'state',
                   'is_active', 'is_staff')
     search_fields = ('email', 'atlas_id', 'full_name', 'phone_number')
     ordering = ('email',)
@@ -376,14 +392,9 @@ class CustomUserAdmin(BaseUserAdmin):
             'description': 'Admin privileges for this user'
         }),
         ('Agent Information', {
-            'fields': ('is_agent', 'is_agent_active', 'referral_code'),
+            'fields': ('is_agent', 'is_agent_active', 'is_super_agent', 'referral_code', 'super_agent', 'can_use_super_agent_code'),
             'classes': ('collapse',),
             'description': 'Agent-specific settings and information'
-        }),
-        ('Referral Link Settings', {
-            'fields': ('referral_link_active', 'referral_link_expires_at', 'referral_link_payment_status'),
-            'classes': ('collapse',),
-            'description': 'Settings for agent referral links'
         }),
         ('Referral Statistics', {
             'fields': ('total_earnings', 'referred_users_count'),
@@ -412,13 +423,6 @@ class CustomUserAdmin(BaseUserAdmin):
     readonly_fields = ('atlas_id', 'referral_code', 'total_earnings', 'referred_users_count', 'business_verified_at', 'business_verified_by')
     inlines = [CompanyInline, ReferralInline, AgentApplicationInline, BusinessVerificationInline]
 
-    def referral_link_status(self, obj):
-        if not obj.is_agent:
-            return '-'
-        if obj.referral_link_active and obj.referral_link_expires_at and obj.referral_link_expires_at > timezone.now():
-            return format_html('<span style="color: green;">Active</span>')
-        return format_html('<span style="color: red;">Inactive</span>')
-    referral_link_status.short_description = 'Link Status'
     
     def total_earnings(self, obj):
         total = ReferralEarning.objects.filter(agent=obj, payment_status='PAID').aggregate(
@@ -443,6 +447,69 @@ class CustomUserAdmin(BaseUserAdmin):
             'all': ('admin/css/custom_admin.css',)
         }
         js = ('admin/js/custom_admin.js',)
+
+
+@admin.register(Subscriber)
+class SubscriberAdmin(admin.ModelAdmin):
+    """
+    Admin interface for newsletter subscribers
+    """
+    list_display = ('email', 'is_active', 'created_at')
+    list_filter = ('is_active', 'created_at')
+    search_fields = ('email',)
+    readonly_fields = ('created_at',)
+    ordering = ('-created_at',)
+    
+    fieldsets = (
+        ('Subscription Information', {
+            'fields': ('email', 'is_active', 'created_at')
+        }),
+    )
+    
+    actions = ['activate_subscriptions', 'deactivate_subscriptions']
+    
+    def activate_subscriptions(self, request, queryset):
+        """
+        Admin action to activate selected subscriptions
+        """
+        updated = queryset.update(is_active=True)
+        messages.success(request, f"{updated} subscription(s) activated successfully.")
+    activate_subscriptions.short_description = "Activate selected subscriptions"
+    
+    def deactivate_subscriptions(self, request, queryset):
+        """
+        Admin action to deactivate selected subscriptions
+        """
+        updated = queryset.update(is_active=False)
+        messages.success(request, f"{updated} subscription(s) deactivated successfully.")
+    deactivate_subscriptions.short_description = "Deactivate selected subscriptions"
+
+
+@admin.register(ReferralSettings)
+class ReferralSettingsAdmin(admin.ModelAdmin):
+    """
+    Admin interface for managing referral pricing and earnings. Enforce a singleton-like behavior.
+    """
+    list_display = (
+        'super_agent_percentage', 'sub_agent_percentage', 'regular_referral_percentage',
+        'referral_system_active', 'minimum_subscription_amount', 'updated_at'
+    )
+    readonly_fields = ('updated_at',)
+
+    def has_add_permission(self, request):
+        # Allow adding only if no settings exist
+        if ReferralSettings.objects.exists():
+            return False
+        return super().has_add_permission(request)
+
+    def changelist_view(self, request, extra_context=None):
+        # Redirect to the existing settings if one exists
+        obj = ReferralSettings.objects.first()
+        if obj:
+            from django.shortcuts import redirect
+            return redirect(f"/admin/accounts/referralsettings/{obj.id}/change/")
+        return super().changelist_view(request, extra_context=extra_context)
+
 
 # Register models
 admin.site.register(User, CustomUserAdmin)

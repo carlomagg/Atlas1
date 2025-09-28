@@ -19,7 +19,8 @@ from .models import (
     ContactSellerReply,
     ProductRequest,
     ProductRequestReply,
-    ProductAdditionalFile
+    ProductAdditionalFile,
+    ProductGroup
 )
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -78,6 +79,116 @@ class RecursiveCategorySerializer(serializers.ModelSerializer):
         if children:
             return RecursiveCategorySerializer(children, many=True).data
         return []
+
+
+class CategoryCascadeSerializer(serializers.ModelSerializer):
+    """Enhanced serializer for cascading category structure with full hierarchy information"""
+    parent_info = serializers.SerializerMethodField()
+    children = serializers.SerializerMethodField()
+    ancestors = serializers.SerializerMethodField()
+    full_path = serializers.SerializerMethodField()
+    level = serializers.SerializerMethodField()
+    has_children = serializers.SerializerMethodField()
+    product_count = serializers.SerializerMethodField()
+    group_info = CategoryGroupListSerializer(source='group', read_only=True)
+
+    class Meta:
+        model = Category
+        fields = [
+            'id', 'name', 'slug', 'description', 'parent', 'parent_info',
+            'group', 'group_info', 'children', 'ancestors', 'full_path',
+            'level', 'has_children', 'product_count', 'created_at'
+        ]
+
+    def get_parent_info(self, obj):
+        """Get parent category basic info"""
+        if obj.parent:
+            return {
+                'id': obj.parent.id,
+                'name': obj.parent.name,
+                'slug': obj.parent.slug
+            }
+        return None
+
+    def get_children(self, obj):
+        """Get immediate children with basic info"""
+        children = obj.children.all()
+        return [{
+            'id': child.id,
+            'name': child.name,
+            'slug': child.slug,
+            'has_children': child.children.exists(),
+            'product_count': child.products.filter(status='APPROVED').count()
+        } for child in children]
+
+    def get_ancestors(self, obj):
+        """Get all ancestor categories from root to immediate parent"""
+        ancestors = obj.get_ancestors(include_self=False)
+        # Reverse to show from root to immediate parent
+        ancestors.reverse()
+        return [{
+            'id': ancestor.id,
+            'name': ancestor.name,
+            'slug': ancestor.slug,
+            'level': len(ancestor.get_ancestors(include_self=False))
+        } for ancestor in ancestors]
+
+    def get_full_path(self, obj):
+        """Get full category path from root to current category"""
+        ancestors = obj.get_ancestors(include_self=True)
+        ancestors.reverse()  # Root first
+        return ' > '.join([ancestor.name for ancestor in ancestors])
+
+    def get_level(self, obj):
+        """Get the depth level of this category (0 = root)"""
+        return len(obj.get_ancestors(include_self=False))
+
+    def get_has_children(self, obj):
+        """Check if category has subcategories"""
+        return obj.children.exists()
+
+    def get_product_count(self, obj):
+        """Get count of approved products in this category"""
+        return obj.products.filter(status='APPROVED').count()
+
+
+class CategoryTreeSerializer(serializers.ModelSerializer):
+    """Serializer for complete category tree structure"""
+    children = serializers.SerializerMethodField()
+    product_count = serializers.SerializerMethodField()
+    total_product_count = serializers.SerializerMethodField()
+    level = serializers.SerializerMethodField()
+    group_info = CategoryGroupListSerializer(source='group', read_only=True)
+
+    class Meta:
+        model = Category
+        fields = [
+            'id', 'name', 'slug', 'description', 'group', 'group_info',
+            'children', 'product_count', 'total_product_count', 'level'
+        ]
+
+    def get_children(self, obj):
+        """Recursively get all children with their subtrees"""
+        children = obj.children.all().order_by('name')
+        if children:
+            return CategoryTreeSerializer(children, many=True, context=self.context).data
+        return []
+
+    def get_product_count(self, obj):
+        """Get count of approved products directly in this category"""
+        return obj.products.filter(status='APPROVED').count()
+
+    def get_total_product_count(self, obj):
+        """Get total count of approved products in this category and all subcategories"""
+        all_categories = obj.get_all_children(include_self=True)
+        total_count = 0
+        for category in all_categories:
+            total_count += category.products.filter(status='APPROVED').count()
+        return total_count
+
+    def get_level(self, obj):
+        """Get the depth level of this category (0 = root)"""
+        return len(obj.get_ancestors(include_self=False))
 
 
 class CategoryListSerializer(serializers.ModelSerializer):
@@ -208,7 +319,11 @@ class ProductReviewSerializer(serializers.ModelSerializer):
 class ProductListSerializer(serializers.ModelSerializer):
     """Simplified serializer for product listings"""
     category_info = CategorySerializer(source='category', read_only=True)
-    seller_info = UserBasicSerializer(source='seller', read_only=True)
+    seller_info = serializers.SerializerMethodField()
+    company_info = serializers.SerializerMethodField()
+    company = serializers.SerializerMethodField()
+    subsidiary_info = serializers.SerializerMethodField()
+    brand_info = serializers.SerializerMethodField()
     primary_image = serializers.SerializerMethodField()
     average_rating = serializers.SerializerMethodField()
     highest_rating = serializers.SerializerMethodField()
@@ -217,15 +332,19 @@ class ProductListSerializer(serializers.ModelSerializer):
     review_count = serializers.SerializerMethodField()
     seller_package = serializers.SerializerMethodField()
     seller_package_label = serializers.SerializerMethodField()
+    subscription_badge = serializers.SerializerMethodField()
+    daily_booster_badge = serializers.SerializerMethodField()
+    is_boosted = serializers.SerializerMethodField()
 
     class Meta:
         model = Product
         fields = [
             'id', 'title', 'slug', 'product_type', 'category', 'category_info',
-            'seller', 'seller_info', 'primary_image',
+            'seller', 'seller_info', 'company_info', 'company', 'subsidiary', 'subsidiary_info', 'brand_info', 'primary_image',
             'is_featured', 'average_rating', 'highest_rating', 'max_rating', 'highest_review', 
             'review_count', 'view_count', 'created_at',
-            'seller_package', 'seller_package_label'
+            'seller_package', 'seller_package_label', 'subscription_badge', 
+            'daily_booster_badge', 'is_boosted'
         ]
         read_only_fields = ['slug', 'created_at', 'view_count']
         extra_kwargs = {
@@ -285,6 +404,92 @@ class ProductListSerializer(serializers.ModelSerializer):
         seller = getattr(obj, 'seller', None)
         return seller.get_member_status_display() if seller and hasattr(seller, 'get_member_status_display') else None
 
+    def get_subscription_badge(self, obj):
+        """Get the seller's active subscription badge"""
+        return obj.get_subscription_badge()
+
+    def get_daily_booster_badge(self, obj):
+        """Get active daily booster badge for this product"""
+        return obj.get_daily_booster_badge()
+
+    def get_is_boosted(self, obj):
+        """Check if product has an active daily booster"""
+        return obj.is_boosted()
+
+    def get_seller_info(self, obj):
+        """Enhanced seller info with subsidiary navigation information"""
+        seller = obj.seller
+        
+        # Basic seller information
+        seller_data = {
+            'id': seller.id,
+            'email': seller.email,
+            'full_name': seller.full_name,
+            'company_name': seller.company_name,
+            'atlas_id': seller.atlas_id,
+            'profile_image': seller.profile_image.url if seller.profile_image else None,
+            'phone_number': str(seller.phone_number) if seller.phone_number else None,
+            'business_type': seller.business_type,
+            'member_status': seller.member_status,
+            'country_name': seller.country.name if seller.country else None,
+            'state': seller.state,
+            'website': seller.website,
+            'business_verification_status': seller.business_verification_status,
+            'business_verified_at': seller.business_verified_at.isoformat() if seller.business_verified_at else None,
+            'is_agent': seller.is_agent,
+            'is_agent_active': seller.is_agent_active,
+            'agent_approved_at': seller.agent_approved_at.isoformat() if seller.agent_approved_at else None,
+        }
+        
+        # Add subsidiary navigation information
+        if obj.subsidiary:
+            # This product belongs to a subsidiary
+            seller_data.update({
+                'subsidiary_slug': obj.subsidiary.slug,
+                'subsidiary_id': obj.subsidiary.id,
+                'subsidiary_name': obj.subsidiary.name,
+                'is_subsidiary': True,
+                'parent_company_id': obj.subsidiary.parent_company.id,
+                'parent_company_name': obj.subsidiary.parent_company.company_name,
+            })
+        else:
+            # This product belongs directly to parent company
+            seller_data.update({
+                'subsidiary_slug': None,
+                'subsidiary_id': None,
+                'subsidiary_name': None,
+                'is_subsidiary': False,
+                'parent_company_id': seller.company.id if hasattr(seller, 'company') else None,
+                'parent_company_name': seller.company.company_name if hasattr(seller, 'company') else None,
+            })
+        
+        return seller_data
+
+    def get_company_info(self, obj):
+        """Return the full company profile for backward compatibility"""
+        seller = getattr(obj, 'seller', None)
+        company = getattr(seller, 'company', None) if seller else None
+        if company is None:
+            return None
+        # Import locally to avoid circular imports at module load time
+        from companies.serializers import CompanySerializer as _CompanySerializer
+        return _CompanySerializer(company, context=self.context).data
+
+    def get_company(self, obj):
+        """Alias for company_info to preserve older API consumers expecting 'company' field."""
+        return self.get_company_info(obj)
+
+    def get_subsidiary_info(self, obj):
+        """Get subsidiary information if product belongs to a subsidiary"""
+        if obj.subsidiary:
+            from companies.serializers import CompanySubsidiaryListSerializer
+            return CompanySubsidiaryListSerializer(obj.subsidiary).data
+        return None
+
+    def get_brand_info(self, obj):
+        """Get brand information for this product (unified method)"""
+        return obj.get_brand_info()
+
 
 class ProductSerializer(serializers.ModelSerializer):
     """Base serializer for Product model"""
@@ -320,11 +525,19 @@ class ProductAdditionalFileSerializer(serializers.ModelSerializer):
 class ProductDetailSerializer(serializers.ModelSerializer):
     """Detailed serializer for Product model"""
     category_name = serializers.StringRelatedField(source='category')
-    seller_info = UserBasicSerializer(source='seller', read_only=True)
+    seller_info = serializers.SerializerMethodField()
+    company_info = serializers.SerializerMethodField()
+    company = serializers.SerializerMethodField()
+    subsidiary_info = serializers.SerializerMethodField()
+    brand_info = serializers.SerializerMethodField()
     media = ProductMediaSerializer(many=True, read_only=True)
+    brochures = ProductBrochureSerializer(many=True, read_only=True)
     specifications = ProductSpecificationSerializer(many=True, read_only=True)
     seller_package = serializers.SerializerMethodField()
     seller_package_label = serializers.SerializerMethodField()
+    subscription_badge = serializers.SerializerMethodField()
+    daily_booster_badge = serializers.SerializerMethodField()
+    is_boosted = serializers.SerializerMethodField()
     
     # Additional files for each field
     description_files = serializers.SerializerMethodField()
@@ -349,10 +562,11 @@ class ProductDetailSerializer(serializers.ModelSerializer):
             'others', 'others_files',
             'customer_feedback', 'customer_feedback_files',
             'questions_answers', 'questions_answers_files',
-            'seller', 'seller_info', 'status', 'rejection_reason',
+            'seller', 'seller_info', 'company_info', 'company', 'subsidiary', 'subsidiary_info', 'brand_info', 'status', 'rejection_reason',
             'is_active', 'is_featured', 'created_at', 'updated_at',
-            'view_count', 'media', 'specifications',
-            'seller_package', 'seller_package_label'
+            'view_count', 'media', 'brochures', 'specifications',
+            'seller_package', 'seller_package_label', 'subscription_badge',
+            'daily_booster_badge', 'is_boosted'
         ]
         read_only_fields = ['slug', 'created_at', 'updated_at', 'view_count']
     
@@ -397,6 +611,104 @@ class ProductDetailSerializer(serializers.ModelSerializer):
         seller = getattr(obj, 'seller', None)
         return seller.get_member_status_display() if seller and hasattr(seller, 'get_member_status_display') else None
 
+    def get_subscription_badge(self, obj):
+        """Get the seller's active subscription badge"""
+        return obj.get_subscription_badge()
+
+    def get_daily_booster_badge(self, obj):
+        """Get active daily booster badge for this product"""
+        return obj.get_daily_booster_badge()
+
+    def get_is_boosted(self, obj):
+        """Check if product has an active daily booster"""
+        return obj.is_boosted()
+
+    def get_seller_info(self, obj):
+        """Enhanced seller info with subsidiary navigation information"""
+        seller = obj.seller
+        
+        # Basic seller information
+        seller_data = {
+            'id': seller.id,
+            'email': seller.email,
+            'full_name': seller.full_name,
+            'company_name': seller.company_name,
+            'atlas_id': seller.atlas_id,
+            'profile_image': seller.profile_image.url if seller.profile_image else None,
+            'phone_number': str(seller.phone_number) if seller.phone_number else None,
+            'business_type': seller.business_type,
+            'member_status': seller.member_status,
+            'country_name': seller.country.name if seller.country else None,
+            'state': seller.state,
+            'website': seller.website,
+            'business_verification_status': seller.business_verification_status,
+            'business_verified_at': seller.business_verified_at.isoformat() if seller.business_verified_at else None,
+            'is_agent': seller.is_agent,
+            'is_agent_active': seller.is_agent_active,
+            'agent_approved_at': seller.agent_approved_at.isoformat() if seller.agent_approved_at else None,
+        }
+        
+        # Add subsidiary navigation information
+        if obj.subsidiary:
+            # This product belongs to a subsidiary
+            seller_data.update({
+                'subsidiary_slug': obj.subsidiary.slug,
+                'subsidiary_id': obj.subsidiary.id,
+                'subsidiary_name': obj.subsidiary.name,
+                'is_subsidiary': True,
+                'parent_company_id': obj.subsidiary.parent_company.id,
+                'parent_company_name': obj.subsidiary.parent_company.company_name,
+            })
+        else:
+            # This product belongs directly to parent company
+            seller_data.update({
+                'subsidiary_slug': None,
+                'subsidiary_id': None,
+                'subsidiary_name': None,
+                'is_subsidiary': False,
+                'parent_company_id': seller.company.id if hasattr(seller, 'company') else None,
+                'parent_company_name': seller.company.company_name if hasattr(seller, 'company') else None,
+            })
+        
+        return seller_data
+
+    def get_subsidiary_info(self, obj):
+        """Get subsidiary information if product belongs to a subsidiary"""
+        if obj.subsidiary:
+            from companies.serializers import CompanySubsidiaryDetailSerializer
+            return CompanySubsidiaryDetailSerializer(obj.subsidiary).data
+        return None
+
+    def get_brand_info(self, obj):
+        """Get brand information for this product (unified method)"""
+        return obj.get_brand_info()
+
+    def get_company_info(self, obj):
+        """Return the full company profile for backward compatibility"""
+        seller = getattr(obj, 'seller', None)
+        company = getattr(seller, 'company', None) if seller else None
+        if company is None:
+            return None
+        # Import locally to avoid circular imports at module load time
+        from companies.serializers import CompanySerializer as _CompanySerializer
+        return _CompanySerializer(company, context=self.context).data
+
+    def get_company(self, obj):
+        """Return basic company information"""
+        seller = getattr(obj, 'seller', None)
+        if not seller:
+            return None
+        
+        return {
+            'id': seller.id,
+            'company_name': seller.company_name,
+            'atlas_id': seller.atlas_id,
+            'business_type': seller.business_type,
+            'country_name': seller.country.name if seller.country else None,
+            'state': seller.state,
+            'business_verification_status': seller.business_verification_status,
+        }
+
 
 class ProductCreateUpdateSerializer(serializers.ModelSerializer):
     """
@@ -408,7 +720,7 @@ class ProductCreateUpdateSerializer(serializers.ModelSerializer):
         model = Product
         fields = [
             'id', 'title', 'product_type', 'keywords', 'article_model_no',
-            'category', 'description', 'specification', 'production_capacity',
+            'category', 'subsidiary', 'description', 'specification', 'production_capacity',
             'packaging_delivery', 'benefits', 'others', 'customer_feedback',
             'questions_answers', 'specifications', 'seller', 'status',
             'rejection_reason', 'is_featured', 'is_active'
@@ -610,9 +922,164 @@ class ContactSellerReplySerializer(serializers.ModelSerializer):
         name = filename or 'attachment'
         return ContentFile(file_bytes, name=name)
 
+
+class ProductGroupListSerializer(serializers.ModelSerializer):
+    """Simple serializer for listing product groups"""
+    created_by_info = serializers.SerializerMethodField()
+    product_count = serializers.SerializerMethodField()
+    approved_product_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = ProductGroup
+        fields = [
+            'id', 'name', 'slug', 'description', 'is_active', 'is_featured',
+            'display_order', 'created_by_info', 'product_count', 'approved_product_count',
+            'created_at', 'updated_at'
+        ]
+    
+    def get_created_by_info(self, obj):
+        """Get basic creator info"""
+        return {
+            'id': obj.created_by.id,
+            'company_name': obj.created_by.company_name,
+            'atlas_id': obj.created_by.atlas_id,
+            'email': obj.created_by.email
+        }
+    
+    def get_product_count(self, obj):
+        """Get total product count in group"""
+        return obj.get_product_count()
+    
+    def get_approved_product_count(self, obj):
+        """Get approved product count in group"""
+        return obj.get_approved_product_count()
+
+
+class ProductGroupDetailSerializer(serializers.ModelSerializer):
+    """Detailed serializer for ProductGroup with products"""
+    created_by_info = UserBasicSerializer(source='created_by', read_only=True)
+    products = ProductListSerializer(many=True, read_only=True)
+    product_count = serializers.SerializerMethodField()
+    approved_product_count = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = ProductGroup
+        fields = [
+            'id', 'name', 'slug', 'description', 'is_active', 'is_featured',
+            'display_order', 'created_by', 'created_by_info', 'products',
+            'product_count', 'approved_product_count', 'created_at', 'updated_at'
+        ]
+        read_only_fields = ['slug', 'created_at', 'updated_at']
+        extra_kwargs = {'created_by': {'write_only': True}}
+    
+    def get_product_count(self, obj):
+        """Get total product count in group"""
+        return obj.get_product_count()
+    
+    def get_approved_product_count(self, obj):
+        """Get approved product count in group"""
+        return obj.get_approved_product_count()
+
+
+class ProductGroupCreateUpdateSerializer(serializers.ModelSerializer):
+    """Serializer for creating and updating product groups"""
+    product_ids = serializers.ListField(
+        child=serializers.IntegerField(),
+        required=False,
+        write_only=True,
+        help_text="List of product IDs to add to this group"
+    )
+    
+    class Meta:
+        model = ProductGroup
+        fields = [
+            'id', 'name', 'description', 'is_active', 'is_featured',
+            'display_order', 'product_ids'
+        ]
+        read_only_fields = ['id']
+    
+    def validate_product_ids(self, value):
+        """Validate that all product IDs exist and belong to the current user"""
+        if value:
+            request = self.context.get('request')
+            if request and hasattr(request, 'user'):
+                user = request.user
+                # Check if all products exist and belong to the user (unless admin)
+                if not user.is_admin:
+                    user_products = Product.objects.filter(seller=user).values_list('id', flat=True)
+                    invalid_ids = [pid for pid in value if pid not in user_products]
+                    if invalid_ids:
+                        raise serializers.ValidationError(
+                            f"Products with IDs {invalid_ids} do not exist or don't belong to you."
+                        )
+                else:
+                    # Admin can add any products
+                    existing_ids = Product.objects.filter(id__in=value).values_list('id', flat=True)
+                    invalid_ids = [pid for pid in value if pid not in existing_ids]
+                    if invalid_ids:
+                        raise serializers.ValidationError(
+                            f"Products with IDs {invalid_ids} do not exist."
+                        )
+        return value
+    
+    def create(self, validated_data):
+        """Create product group with products"""
+        product_ids = validated_data.pop('product_ids', [])
+        print(f"DEBUG ProductGroupCreateUpdateSerializer.create: product_ids = {product_ids}")
+        
+        # Set the current user as creator
+        request = self.context.get('request')
+        if request and hasattr(request, 'user'):
+            validated_data['created_by'] = request.user
+            print(f"DEBUG ProductGroupCreateUpdateSerializer.create: created_by = {request.user}")
+        
+        # Create the product group
+        product_group = super().create(validated_data)
+        print(f"DEBUG ProductGroupCreateUpdateSerializer.create: Group created with ID {product_group.id}")
+        
+        # Add products to the group
+        if product_ids:
+            products = Product.objects.filter(id__in=product_ids)
+            print(f"DEBUG ProductGroupCreateUpdateSerializer.create: Found {products.count()} products to add")
+            product_group.products.set(products)
+            print(f"DEBUG ProductGroupCreateUpdateSerializer.create: Products added. Total: {product_group.products.count()}")
+        else:
+            print("DEBUG ProductGroupCreateUpdateSerializer.create: No product_ids provided")
+        
+        return product_group
+    
+    def update(self, instance, validated_data):
+        """Update product group and its products"""
+        product_ids = validated_data.pop('product_ids', None)
+        print(f"DEBUG ProductGroupCreateUpdateSerializer.update: product_ids = {product_ids}")
+        print(f"DEBUG ProductGroupCreateUpdateSerializer.update: Group ID = {instance.id}")
+        
+        # Update the product group
+        instance = super().update(instance, validated_data)
+        
+        # Update products if provided
+        if product_ids is not None:
+            products = Product.objects.filter(id__in=product_ids)
+            print(f"DEBUG ProductGroupCreateUpdateSerializer.update: Found {products.count()} products to set")
+            instance.products.set(products)
+            print(f"DEBUG ProductGroupCreateUpdateSerializer.update: Products set. Total: {instance.products.count()}")
+        else:
+            print("DEBUG ProductGroupCreateUpdateSerializer.update: No product_ids provided")
+        
+        return instance
+
+
+class ProductGroupProductsSerializer(serializers.ModelSerializer):
+    """Serializer for managing products in a group"""
+    products = ProductListSerializer(many=True, read_only=True)
+    
+    class Meta:
+        model = ProductGroup
+        fields = ['id', 'name', 'slug', 'products']
+
 class ProductRequestReplySerializer(serializers.ModelSerializer):
     sender_name = serializers.CharField(source='sender.get_full_name', read_only=True)
-    sender_business_name = serializers.CharField(source='sender.business_name', read_only=True)
+    sender_business_name = serializers.CharField(source='sender.company_name', read_only=True)
     sender_email = serializers.EmailField(source='sender.email', read_only=True)
     attachment_link = serializers.URLField(required=False, allow_blank=True, allow_null=True, write_only=True)
     # Optional target recipient when the request creator is replying back to a supplier
@@ -663,8 +1130,22 @@ class ProductRequestReplySerializer(serializers.ModelSerializer):
             User = get_user_model()
             try:
                 recipient = User.objects.get(id=recipient_id)
+                # Verify recipient has actually replied to this request before
+                if not ProductRequestReply.objects.filter(
+                    product_request=product_request, 
+                    sender=recipient
+                ).exists():
+                    raise serializers.ValidationError({
+                        'recipient_id': 'Recipient has not participated in this product request conversation.'
+                    })
             except User.DoesNotExist:
                 raise serializers.ValidationError({'recipient_id': 'Recipient user not found'})
+        
+        # Additional validation: ensure recipient is not the same as sender
+        if recipient.id == sender.id:
+            raise serializers.ValidationError({
+                'recipient_id': 'Cannot send message to yourself.'
+            })
 
         # Prepare message payload
         msg_kwargs = {
@@ -672,18 +1153,27 @@ class ProductRequestReplySerializer(serializers.ModelSerializer):
             'recipient': recipient,
             'subject': f"Reply on request: {product_request.product_name}",
             'body': reply.message or '',
+            'related_product': getattr(product_request, 'related_product', None),  # Link to product if available
         }
-        # Attach uploaded file if present in multipart
-        if request and hasattr(request, 'FILES') and 'attachment' in request.FILES:
+        
+        # Handle attachment - prioritize reply attachment over multipart upload
+        if reply.attachment:
+            msg_kwargs['attachment'] = reply.attachment
+            msg_kwargs['attachment_name'] = getattr(reply.attachment, 'name', 'attachment')
+        elif request and hasattr(request, 'FILES') and 'attachment' in request.FILES:
             msg_kwargs['attachment'] = request.FILES['attachment']
             msg_kwargs['attachment_name'] = request.FILES['attachment'].name
 
-        # Best-effort creation of inbox message
+        # Create inbox message with proper error handling
         try:
             Message.objects.create(**msg_kwargs)
-        except Exception:
-            # Do not block reply creation if messaging fails
-            pass
+        except Exception as e:
+            # Log the error for debugging but don't block reply creation
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Failed to create inbox message for ProductRequestReply {reply.id}: {str(e)}")
+            logger.error(f"Message kwargs: {msg_kwargs}")
+            # Continue without raising exception
 
         return reply
 
@@ -710,7 +1200,7 @@ class ProductRequestSerializer(serializers.ModelSerializer):
     replies = serializers.SerializerMethodField()
     category_name = serializers.CharField(source='category.name', read_only=True)
     created_by_name = serializers.CharField(source='created_by.get_full_name', read_only=True)
-    created_by_business_name = serializers.CharField(source='created_by.business_name', read_only=True)
+    created_by_business_name = serializers.CharField(source='created_by.company_name', read_only=True)
     attachment_link = serializers.URLField(required=False, allow_blank=True, allow_null=True, write_only=True)
     # Short API field mapping to model's category_text_input
     category_text = serializers.CharField(source='category_text_input', required=False, allow_blank=True, allow_null=True)
@@ -749,14 +1239,14 @@ class ProductRequestSerializer(serializers.ModelSerializer):
             return []
         # Admin sees all
         if getattr(user, 'is_admin', False):
-            qs = obj.replies.all()
+            qs = obj.replies.select_related('sender').all()
         # Creator sees all replies to their request
         elif obj.created_by_id == user.id:
-            qs = obj.replies.all()
+            qs = obj.replies.select_related('sender').all()
         # Others only see their own replies to this request
         else:
-            qs = obj.replies.filter(sender_id=user.id)
-        return ProductRequestReplySerializer(qs.order_by('created_at'), many=True).data
+            qs = obj.replies.select_related('sender').filter(sender_id=user.id)
+        return ProductRequestReplySerializer(qs.order_by('created_at'), many=True, context={'request': request}).data
 
     def validate(self, data):
         # Validate contact preferences

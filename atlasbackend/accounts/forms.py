@@ -51,7 +51,6 @@ class UserChangeForm(forms.ModelForm):
             'email', 'password', 'full_name', 'phone_number', 'country', 'profile_image',
             'is_active', 'is_staff', 'is_superuser', 'is_agent', 'is_agent_active',
             'referral_code',
-            'referral_link_active', 'referral_link_expires_at', 'referral_link_payment_status',
             'groups', 'user_permissions'
         )
 

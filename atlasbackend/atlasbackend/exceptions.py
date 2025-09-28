@@ -19,6 +19,25 @@ class CustomAPIException(APIException):
             self.status_code = status_code
         super().__init__(detail, code)
 
+class AgentPermissionRequired(PermissionDenied):
+    """Custom exception for agent-specific permission errors"""
+    default_detail = (
+        "🔒 Agent Access Required\n\n"
+        "You must be an active agent to view and modify this section. "
+        "If you're not an agent yet, please apply for agent status through your profile. "
+        "If you're already an agent, please ensure your agent status is active."
+    )
+    default_code = 'agent_permission_required'
+
+class AdminPermissionRequired(PermissionDenied):
+    """Custom exception for admin-specific permission errors"""
+    default_detail = (
+        "🔐 Admin Access Required\n\n"
+        "You must be an administrator to access this section. "
+        "Please contact your system administrator if you believe you should have access."
+    )
+    default_code = 'admin_permission_required'
+
 def _normalize_error_message(msg: str) -> str:
     """
     Provide clearer, user-friendly error messages for common DRF errors.
@@ -161,21 +180,53 @@ def custom_exception_handler(exc, context):
         }
         action = verb_map.get(method, 'perform this action')
 
-        # Determine resource context
-        if '/api/products/' in path and '/media/' in path:
+        # Determine resource context and provide appropriate message
+        if '/api/auth/agents/' in path:
+            # Agent-specific endpoints
+            friendly_msg = (
+                "🔒 Agent Access Required\n\n"
+                "You must be an active agent to view and modify this section. "
+                "If you're not an agent yet, please apply for agent status through your profile. "
+                "If you're already an agent, please ensure your agent status is active."
+            )
+        elif '/api/chat-support/' in path or 'agents' in path or 'chat' in path:
+            # Chat agent-specific endpoints
+            friendly_msg = (
+                "You must be an active agent to view and chat in rooms."
+            )
+        elif '/api/products/' in path and '/media/' in path:
             resource = 'product media'
+            friendly_msg = (
+                f"You do not have permission to {action} {resource}. "
+                "You can only modify resources that belong to your account, or you must be an admin. "
+                "Please ensure you're logged in as the product owner, and that the product ID matches the media you're modifying."
+            )
         elif '/api/products/' in path and '/brochures/' in path:
             resource = 'product brochure'
+            friendly_msg = (
+                f"You do not have permission to {action} {resource}. "
+                "You can only modify resources that belong to your account, or you must be an admin. "
+                "Please ensure you're logged in as the product owner, and that the product ID matches the brochure you're modifying."
+            )
         elif '/api/products/' in path:
             resource = 'product'
+            friendly_msg = (
+                f"You do not have permission to {action} {resource}. "
+                "You can only modify products that belong to your account, or you must be an admin. "
+                "Please ensure you're logged in as the product owner."
+            )
+        elif '/api/admin/' in path:
+            friendly_msg = (
+                "🔐 Admin Access Required\n\n"
+                "You must be an administrator to access this section. "
+                "Please contact your system administrator if you believe you should have access."
+            )
         else:
             resource = 'this resource'
-
-        friendly_msg = (
-            f"You do not have permission to {action} {resource}. "
-            "You can only modify resources that belong to your account, or you must be an admin. "
-            "Please ensure you're logged in as the product owner, and that the product ID matches the media/brochure you're modifying."
-        )
+            friendly_msg = (
+                f"You do not have permission to {action} {resource}. "
+                "Please ensure you have the appropriate permissions to access this content."
+            )
 
         return _build_error_response([
             {

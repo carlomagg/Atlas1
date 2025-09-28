@@ -8,6 +8,7 @@ router = DefaultRouter()
 router.register(r'category-groups', views.CategoryGroupViewSet)
 router.register(r'categories', views.CategoryViewSet)
 router.register(r'products', views.ProductViewSet, basename='products')
+router.register(r'product-groups', views.ProductGroupViewSet, basename='product-groups')
 router.register(r'media', views.ProductMediaViewSet, basename='global-product-media')
 router.register(r'product-requests', ProductRequestViewSet, basename='product-requests')
 router.register(r'contact-requests', views.ContactSellerRequestViewSet, basename='contact-requests')
@@ -20,6 +21,8 @@ products_router.register(r'reviews', views.ProductReviewViewSet, basename='produ
 # The unified media endpoint (preferred approach)
 products_router.register(r'media', views.ProductMediaViewSet, basename='product-media')
 products_router.register(r'additional-files', views.ProductAdditionalFileViewSet, basename='product-additional-files')
+# Manual related products management (different from algorithmic /related/ endpoint)
+products_router.register(r'curated-related', views.RelatedProductViewSet, basename='product-curated-related')
 
 # Nested routes for category groups
 category_groups_router = NestedDefaultRouter(router, r'category-groups', lookup='category_group')
@@ -68,14 +71,23 @@ urlpatterns = [
     
     # Direct access to ProductViewSet actions 
     path('my-products/', views.ProductViewSet.as_view({'get': 'my_products'}), name='my-products'),
+    path('my-products-by-categories/', views.ProductViewSet.as_view({'get': 'my_products_by_categories'}), name='my-products-by-categories'),
     path('featured/', views.ProductViewSet.as_view({'get': 'featured'}), name='featured-products'),
+    path('top_ranking/', views.ProductViewSet.as_view({'get': 'top_ranking'}), name='top-ranking-products'),
     path('pending-approval/', views.ProductViewSet.as_view({'get': 'pending_approval'}), name='pending-approval'),
     path('user-product-counts/', views.ProductViewSet.as_view({'get': 'user_product_counts'}), name='user-product-counts'),
+    path('by-business-type/', views.ProductViewSet.as_view({'get': 'by_business_type'}), name='products-by-business-type'),
+    path('seller-products-by-category/', views.ProductViewSet.as_view({'get': 'seller_products_by_category'}), name='seller-products-by-category'),
+    path('seller-featured-products/', views.ProductViewSet.as_view({'get': 'seller_featured_products'}), name='seller-featured-products'),
     path('<int:pk>/check-visibility/', views.ProductViewSet.as_view({'get': 'check_visibility'}), name='check-visibility'),
+    # Algorithmic related products endpoint
+    path('<int:pk>/related/', views.ProductViewSet.as_view({'get': 'related'}), name='product-related'),
     
     # Product listings and details
     path('list/', views.ProductListView.as_view(), name='product-list'),
     path('search/', views.GlobalProductSearchView.as_view(), name='global-product-search'),
+    path('search-results/', views.SearchResultsView.as_view(), name='search-results'),
+    path('category/', views.CategoryProductListView.as_view(), name='category-product-list'),
     path('detail/<slug:slug>/', views.ProductDetailView.as_view(), name='product-detail'),
     
     # Product approval

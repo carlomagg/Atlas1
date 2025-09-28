@@ -79,19 +79,19 @@ class User(AbstractUser):
     agent_approved_by = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_agents')
     agent_referred_by = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='referred_agents')
     
-    # New agent referral fields
-    referral_code = models.CharField(max_length=20, unique=True, null=True, blank=True, help_text='Unique referral code for the agent')
-    referral_link_active = models.BooleanField(default=False, help_text='Whether the referral link is active (paid for)')
-    referral_link_expires_at = models.DateTimeField(null=True, blank=True, help_text='When the referral link expires')
-    referral_link_payment_status = models.CharField(max_length=20, choices=[
-        ('UNPAID', 'Unpaid'),
-        ('PROCESSING', 'Processing'),
-        ('PAID', 'Paid'),
-        ('EXPIRED', 'Expired')
-    ], default='UNPAID')
+    # Referral fields - now free for all users
+    referral_code = models.CharField(max_length=20, unique=True, null=True, blank=True, help_text='Unique referral code for the user (auto-generated)')
     total_referral_earnings = models.DecimalField(max_digits=10, decimal_places=2, default=0, help_text='Total earnings from referrals')
     # Optional: store the referral code used when this user registered
     referred_by_code = models.CharField(max_length=20, null=True, blank=True, help_text='Referral code used to create this user')
+    
+    # Multi-level agent referral fields
+    super_agent = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, 
+                                   related_name='sub_agents', help_text='Super agent this agent belongs to')
+    is_super_agent = models.BooleanField(default=False, help_text='Agent who has paid for referral code and can have sub-agents')
+    can_use_super_agent_code = models.BooleanField(default=True, help_text='Can use super agent code for referrals')
+    super_agent_joined_at = models.DateTimeField(null=True, blank=True, help_text='When this agent joined under a super agent')
+    promoted_to_super_at = models.DateTimeField(null=True, blank=True, help_text='When this agent was promoted to super agent')
     
     # Business verification fields
     business_verification_status = models.CharField(
@@ -117,15 +117,22 @@ class User(AbstractUser):
     REQUIRED_FIELDS = ['full_name']
 
     def __str__(self):
-        return self.email
+        return self.company_name or self.email
 
     def save(self, *args, **kwargs):
         """
         Ensure promoted admins can access the Django admin and API admin-only views
         by automatically marking them as staff.
+        Auto-generate referral code on user creation.
         """
         if self.is_admin and not self.is_staff:
             self.is_staff = True
+            
+        # Auto-generate referral code if not exists (similar to atlas_id)
+        if not self.referral_code:
+            from .utils import generate_referral_code
+            self.referral_code = generate_referral_code()
+            
         super().save(*args, **kwargs)
 
     def has_perm(self, perm, obj=None):
@@ -168,6 +175,7 @@ class AgentApplication(models.Model):
     phone_number = PhoneNumberField()
     email = models.EmailField()
     address = models.TextField()
+    state = models.CharField(max_length=100, null=True, blank=True, help_text='State/Region of the agent')
     bank_name = models.CharField(max_length=100)
     account_number = models.CharField(max_length=20)
     id_type = models.CharField(max_length=30, choices=ID_CHOICES)
@@ -342,10 +350,10 @@ class BusinessOwner(models.Model):
 
 class ReferralEarning(models.Model):
     """
-    Model for tracking referral earnings for agents
+    Model for tracking referral earnings - now only from subscription purchases
     """
     EARNING_TYPES = [
-        ('SIGNUP', 'Signup Bonus'),
+        ('SUBSCRIPTION_PURCHASE', 'Subscription Purchase Commission'),
         ('COMMISSION', 'Sales Commission'),
         ('BONUS', 'Performance Bonus'),
     ]
@@ -359,22 +367,32 @@ class ReferralEarning(models.Model):
 
     agent = models.ForeignKey(User, on_delete=models.CASCADE, related_name='referral_earnings')
     referred_user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='referrer_earnings')
-    earning_type = models.CharField(max_length=20, choices=EARNING_TYPES)
+    earning_type = models.CharField(max_length=25, choices=EARNING_TYPES)
     amount = models.DecimalField(max_digits=10, decimal_places=2)
     description = models.TextField(help_text='Description of the earning')
     created_at = models.DateTimeField(auto_now_add=True)
     payment_status = models.CharField(max_length=20, choices=PAYMENT_STATUS, default='PENDING')
     paid_at = models.DateTimeField(null=True, blank=True)
     transaction_reference = models.CharField(max_length=100, null=True, blank=True)
+    
+    # Subscription reference for earnings tracking
+    subscription_reference = models.CharField(max_length=100, null=True, blank=True, help_text='Reference to the subscription that triggered this earning')
+    subscription_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, help_text='Original subscription amount')
+    earning_percentage = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, help_text='Percentage used to calculate this earning')
+    
+    # Referral tracking fields
+    referral_code_used = models.CharField(max_length=20, null=True, blank=True, help_text='Referral code used for this signup')
 
     def save(self, *args, **kwargs):
         # Update total earnings for the agent
         super().save(*args, **kwargs)
         if self.payment_status == 'PAID' and self.agent:
-            self.agent.total_referral_earnings = ReferralEarning.objects.filter(
+            from decimal import Decimal
+            total = ReferralEarning.objects.filter(
                 agent=self.agent,
                 payment_status='PAID'
-            ).aggregate(total=models.Sum('amount'))['total'] or 0
+            ).aggregate(total=models.Sum('amount'))['total']
+            self.agent.total_referral_earnings = Decimal(str(total or 0))
             self.agent.save()
 
     def __str__(self):
@@ -382,3 +400,70 @@ class ReferralEarning(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+class Subscriber(models.Model):
+    """
+    Model for storing newsletter subscribers
+    """
+    email = models.EmailField(unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    is_active = models.BooleanField(default=True, help_text='Whether the subscription is active')
+
+    def __str__(self):
+        return self.email
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'Newsletter Subscriber'
+        verbose_name_plural = 'Newsletter Subscribers'
+
+class ReferralSettings(models.Model):
+    """
+    Singleton model to manage referral earnings from the admin dashboard.
+    Now focuses on percentage-based earnings from subscription purchases only.
+    """
+    # Multi-level referral earning percentages (applied to subscription package prices)
+    super_agent_percentage = models.DecimalField(
+        max_digits=5, decimal_places=2, default=10.00,
+        help_text='Percentage of subscription price earned by Super Agent (e.g., 10.00 for 10%)'
+    )
+    
+    sub_agent_percentage = models.DecimalField(
+        max_digits=5, decimal_places=2, default=5.00,
+        help_text='Percentage of subscription price earned by Sub Agent (e.g., 5.00 for 5%)'
+    )
+    
+    # Single level referral for regular users
+    regular_referral_percentage = models.DecimalField(
+        max_digits=5, decimal_places=2, default=8.00,
+        help_text='Percentage for single-level referrals by regular users (e.g., 8.00 for 8%)'
+    )
+    
+    # Enable/disable referral system
+    referral_system_active = models.BooleanField(
+        default=True,
+        help_text='Enable or disable the entire referral system'
+    )
+    
+    # Minimum subscription amount for referral earnings
+    minimum_subscription_amount = models.DecimalField(
+        max_digits=10, decimal_places=2, default=1000,
+        help_text='Minimum subscription amount (₦) to qualify for referral earnings'
+    )
+    
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Referral Settings (Super: {self.super_agent_percentage}%, Sub: {self.sub_agent_percentage}%, Regular: {self.regular_referral_percentage}%)"
+
+    @classmethod
+    def get_solo(cls):
+        obj = cls.objects.first()
+        if not obj:
+            obj = cls.objects.create()
+        return obj
+
+    class Meta:
+        verbose_name = 'Referral Settings'
+        verbose_name_plural = 'Referral Settings'

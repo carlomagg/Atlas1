@@ -24,7 +24,18 @@ from .views import (
     BusinessVerificationApplicationsDashboardView,
     # Charts and graphs for admin
     AdminChartDataView,
-    ProductRequestNotificationCountView
+    ProductRequestNotificationCountView,
+    # Contact Admin views
+    ContactAdminCreateView,
+    ContactAdminListView,
+    ContactAdminDetailView,
+    ContactAdminStatsView,
+    # Quick Guide views
+    QuickGuideViewSet,
+    QuickGuidePublicListView,
+    QuickGuidePublicDetailView,
+    QuickGuideTypesView,
+    quick_guides_public_list
 )
 
 # DRF router for viewsets
@@ -32,6 +43,7 @@ router = DefaultRouter()
 router.register(r'permissions', PermissionViewSet)
 router.register(r'roles', RoleViewSet)
 router.register(r'user-roles', UserRoleViewSet)
+router.register(r'quick-guides', QuickGuideViewSet)
 
 urlpatterns = [
     # Include the router-generated URLs
@@ -69,4 +81,18 @@ urlpatterns = [
     path('charts/', AdminChartDataView.as_view(), name='admin-charts'),
     # Product request notification counts
     path('product-requests/notification-counts/', ProductRequestNotificationCountView.as_view(), name='product-request-notification-counts'),
+    
+    # Contact Admin endpoints
+    path('contact/', ContactAdminCreateView.as_view(), name='contact-admin-create'),
+    path('contact/submissions/', ContactAdminListView.as_view(), name='contact-admin-list'),
+    path('contact/submissions/<int:pk>/', ContactAdminDetailView.as_view(), name='contact-admin-detail'),
+    path('contact/stats/', ContactAdminStatsView.as_view(), name='contact-admin-stats'),
+    
+    # Quick Guide public endpoints (accessible to all users)
+    path('quick-guides/public/', QuickGuidePublicListView.as_view(), name='quick-guides-public-list'),
+    path('quick-guides/public/<int:pk>/', QuickGuidePublicDetailView.as_view(), name='quick-guides-public-detail'),
+    path('quick-guides/types/', QuickGuideTypesView.as_view(), name='quick-guides-types'),
+    
+    # Alternative function-based endpoint for testing
+    path('quick-guides/public-alt/', quick_guides_public_list, name='quick-guides-public-alt'),
 ] 

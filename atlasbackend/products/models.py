@@ -66,11 +66,32 @@ class Category(models.Model):
         children = []
         if include_self:
             children.append(self)
-        for child in self.children.all():
-            _children = child.get_all_children(include_self=True)
-            if _children:
-                children.extend(_children)
+        
+        # Get all direct children
+        direct_children = list(self.children.all())
+        children.extend(direct_children)
+        
+        # Recursively get all grandchildren
+        for child in direct_children:
+            grandchildren = child.get_all_children(include_self=False)
+            children.extend(grandchildren)
+        
         return children
+    
+    def get_all_descendant_ids(self, include_self=True):
+        """Return all descendant category IDs recursively (more efficient for filtering)"""
+        ids = []
+        if include_self:
+            ids.append(self.id)
+        
+        # Get all direct children IDs
+        direct_children = self.children.all()
+        for child in direct_children:
+            ids.append(child.id)
+            # Recursively get grandchildren IDs
+            ids.extend(child.get_all_descendant_ids(include_self=False))
+        
+        return ids
     
     def get_ancestors(self, include_self=True):
         """Return all parent categories recursively"""
@@ -186,6 +207,14 @@ class Product(models.Model):
     
     # Relations
     seller = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='products')
+    subsidiary = models.ForeignKey(
+        'companies.CompanySubsidiary', 
+        on_delete=models.SET_NULL, 
+        related_name='products',
+        blank=True, 
+        null=True,
+        help_text="Brand/Subsidiary this product belongs to. If null, product belongs directly to parent company."
+    )
     related_products = models.ManyToManyField('self', blank=True, symmetrical=False, related_name='related_to')
     
     # Approval fields
@@ -222,6 +251,132 @@ class Product(models.Model):
     
     def __str__(self):
         return self.title
+
+    def get_subscription_badge(self):
+        """Get the seller's active subscription badge"""
+        try:
+            from transactions.models import Subscription
+            from django.utils import timezone
+            
+            # Auto-expire any expired subscriptions for this user
+            now = timezone.now()
+            Subscription.objects.filter(
+                user=self.seller,
+                status='ACTIVE',
+                end_date__lt=now,
+                end_date__isnull=False
+            ).update(status='EXPIRED')
+            
+            # Now get active subscription
+            active_subscription = Subscription.objects.filter(
+                user=self.seller,
+                status='ACTIVE'
+            ).first()
+            
+            if active_subscription:
+                package_name = active_subscription.package.name.lower()
+                if 'basic' in package_name:
+                    return 'basic'
+                elif 'silver' in package_name:
+                    return 'silver'
+                elif 'gold' in package_name:
+                    return 'gold'
+                elif 'platinum' in package_name:
+                    return 'platinum'
+            return None
+        except:
+            return None
+
+    def get_daily_booster_badge(self):
+        """Get active daily booster badge for this product"""
+        try:
+            from transactions.models import DailyBooster
+            from django.utils import timezone
+            
+            # Auto-expire any expired boosters for this product
+            now = timezone.now()
+            DailyBooster.objects.filter(
+                product=self,
+                status='ACTIVE',
+                end_date__lt=now,
+                end_date__isnull=False
+            ).update(status='EXPIRED')
+            
+            # Now get active booster
+            active_booster = DailyBooster.objects.filter(
+                product=self,
+                status='ACTIVE'
+            ).first()
+            
+            if active_booster:
+                package_name = active_booster.package.name.lower()
+                if 'basic' in package_name:
+                    return 'boosted_basic'
+                elif 'silver' in package_name:
+                    return 'boosted_silver'
+                elif 'gold' in package_name:
+                    return 'boosted_gold'
+                elif 'platinum' in package_name:
+                    return 'boosted_platinum'
+            return None
+        except:
+            return None
+
+    def is_boosted(self):
+        """Check if product has an active daily booster"""
+        try:
+            from transactions.models import DailyBooster
+            from django.utils import timezone
+            
+            # Auto-expire any expired boosters for this product
+            now = timezone.now()
+            DailyBooster.objects.filter(
+                product=self,
+                status='ACTIVE',
+                end_date__lt=now,
+                end_date__isnull=False
+            ).update(status='EXPIRED')
+            
+            # Now check if any active boosters exist
+            return DailyBooster.objects.filter(
+                product=self,
+                status='ACTIVE'
+            ).exists()
+        except:
+            return False
+
+    def get_brand_info(self):
+        """Get brand/subsidiary information for this product"""
+        if self.subsidiary:
+            return {
+                'type': 'subsidiary',
+                'id': self.subsidiary.id,
+                'name': self.subsidiary.name,
+                'slug': self.subsidiary.slug,
+                'logo': self.subsidiary.logo.url if self.subsidiary.logo else None,
+                'parent_company': self.subsidiary.parent_company.company_name
+            }
+        else:
+            # Product belongs directly to parent company
+            try:
+                company = self.seller.company
+                return {
+                    'type': 'company',
+                    'id': company.id,
+                    'name': company.company_name,
+                    'slug': None,  # Companies don't have slugs in current model
+                    'logo': company.company_logo.url if company.company_logo else None,
+                    'parent_company': company.company_name
+                }
+            except:
+                return {
+                    'type': 'unbranded',
+                    'id': None,
+                    'name': 'Unbranded',
+                    'slug': None,
+                    'logo': None,
+                    'parent_company': self.seller.company_name if hasattr(self.seller, 'company_name') else 'Unknown Company'
+                }
 
 class ProductReview(models.Model):
     """
@@ -486,3 +641,58 @@ class ProductAdditionalFile(models.Model):
         
     def __str__(self):
         return f"Additional file ({self.get_field_type_display()}) for {self.product.title}"
+
+
+class ProductGroup(models.Model):
+    """
+    Model for grouping products together into collections
+    Sellers can create their own product groups for better organization and display
+    """
+    name = models.CharField(max_length=100, help_text="Name of the product group (e.g., 'Summer Sale', 'Best Sellers')")
+    description = models.TextField(blank=True, null=True, help_text="Description of this product group")
+    slug = models.SlugField(max_length=120, unique=True, blank=True)
+    
+    # Relationships
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='created_product_groups')
+    products = models.ManyToManyField('Product', blank=True, related_name='product_groups', help_text="Products in this group")
+    
+    # Settings
+    is_active = models.BooleanField(default=True, help_text="Whether this group is active and visible")
+    is_featured = models.BooleanField(default=False, help_text="Featured groups get priority display")
+    display_order = models.PositiveIntegerField(default=0, help_text="Order for displaying groups (lower numbers first)")
+    
+    # Metadata
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['display_order', '-created_at']
+        verbose_name = 'Product Group'
+        verbose_name_plural = 'Product Groups'
+        # Ensure sellers can't create duplicate group names
+        unique_together = [['created_by', 'name']]
+    
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            base_slug = slugify(self.name)
+            # Ensure slug uniqueness across all users
+            if ProductGroup.objects.filter(slug=base_slug).exclude(id=self.id).exists():
+                self.slug = f"{base_slug}-{uuid.uuid4().hex[:8]}"
+            else:
+                self.slug = base_slug
+        super().save(*args, **kwargs)
+    
+    def __str__(self):
+        return f"{self.name} by {self.created_by.company_name or self.created_by.email}"
+    
+    def get_product_count(self):
+        """Get count of products in this group"""
+        return self.products.count()
+    
+    def get_approved_products(self):
+        """Get only approved products in this group"""
+        return self.products.filter(status='APPROVED', is_active=True)
+    
+    def get_approved_product_count(self):
+        """Get count of approved products in this group"""
+        return self.get_approved_products().count()

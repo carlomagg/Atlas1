@@ -40,3 +40,6 @@ uritemplate==4.1.1
 urllib3==2.4.0
 virtualenv==20.29.1
 whitenoise==6.9.0
+pypaystack2==2.0.0
+channels==4.0.0
+channels-redis==4.2.0

@@ -39,7 +39,7 @@ from .views import (
     PendingBusinessVerificationUsersView,
     AgentReferralStatsView,
     ReferralEarningsListView,
-    ReferralLinkPaymentView,
+    ReferralInfoView,
     ReferredUsersListView,
     AgentUserRegistrationView,
     UserLoginView,
@@ -50,6 +50,11 @@ from .views import (
     AdminReferralSystemStatsView,
     AdminAgentUserRegistrationView,
     AdminBulkAgentUserRegistrationView,
+    SuperAgentManagementView,
+    ReferralCodeValidationView,
+    MultiLevelEarningsView,
+    NewsletterSubscribeView,
+    NewsletterUnsubscribeView,
 )
 
 urlpatterns = [
@@ -113,7 +118,7 @@ urlpatterns = [
     # Agent referral and earnings endpoints
     path('agents/referral-stats/', AgentReferralStatsView.as_view(), name='agent-referral-stats'),
     path('agents/referral-earnings/', ReferralEarningsListView.as_view(), name='agent-referral-earnings'),
-    path('agents/referral-payment/', ReferralLinkPaymentView.as_view(), name='agent-referral-payment'),
+    path('agents/referral-info/', ReferralInfoView.as_view(), name='agent-referral-info'),
     path('agents/referred-users/', ReferredUsersListView.as_view(), name='agent-referred-users'),
     
     # New endpoints for user registration and login
@@ -130,4 +135,13 @@ urlpatterns = [
     # Admin agent-user registration endpoints
     path('admin/agent-user-registration/', AdminAgentUserRegistrationView.as_view(), name='admin-agent-user-registration'),
     path('admin/agent-user-registration/bulk/', AdminBulkAgentUserRegistrationView.as_view(), name='admin-agent-user-registration-bulk'),
+    
+    # Multi-level agent referral endpoints
+    path('agents/super-agent-management/', SuperAgentManagementView.as_view(), name='super-agent-management'),
+    path('agents/validate-referral-code/', ReferralCodeValidationView.as_view(), name='validate-referral-code'),
+    path('agents/multi-level-earnings/', MultiLevelEarningsView.as_view(), name='multi-level-earnings'),
+    
+    # Newsletter subscription endpoints
+    path('subscribe/', NewsletterSubscribeView.as_view(), name='newsletter-subscribe'),
+    path('unsubscribe/', NewsletterUnsubscribeView.as_view(), name='newsletter-unsubscribe'),
 ] 

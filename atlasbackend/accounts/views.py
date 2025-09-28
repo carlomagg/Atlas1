@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
 from rest_framework.parsers import JSONParser, FormParser, MultiPartParser
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from atlasbackend.exceptions import AgentPermissionRequired
 from rest_framework_simplejwt.tokens import RefreshToken
 import json
 from django.contrib.auth import get_user_model
@@ -17,6 +18,10 @@ import random
 import string
 from .permissions import IsUserOrReadOnly
 from django.db import transaction
+from transactions.models import UserWallet, WalletTransaction, PaystackTransaction
+from transactions.paystack_utils import PaystackAPI
+import uuid
+from decimal import Decimal
 from .serializers import (
     InitialRegistrationSerializer,
     CompleteRegistrationSerializer,
@@ -43,14 +48,13 @@ from .serializers import (
     ForgotPasswordOTPVerificationSerializer,
     ReferralEarningSerializer,
     AgentReferralStatsSerializer,
-    ReferralLinkPaymentSerializer,
     AgentUserRegistrationSerializer
 )
-from .models import PreRegistration, AgentApplication, BusinessVerification, ReferralEarning
+from .models import PreRegistration, AgentApplication, BusinessVerification, ReferralEarning, ReferralSettings
 from django.db import models
 from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
 from rest_framework_simplejwt.exceptions import TokenError
-from .utils import generate_unique_atlas_id, generate_referral_code
+from .utils import generate_unique_atlas_id, generate_referral_code, create_subscription_referral_earning
 
 User = get_user_model()
 
@@ -1215,7 +1219,7 @@ class AgentReferralStatsView(generics.RetrieveAPIView):
 
     def get_object(self):
         if not self.request.user.is_agent:
-            raise PermissionDenied("User is not an agent")
+            raise AgentPermissionRequired()
         return self.request.user
 
 class ReferralEarningsListView(generics.ListAPIView):
@@ -1230,121 +1234,68 @@ class ReferralEarningsListView(generics.ListAPIView):
 
     def get_queryset(self):
         if not self.request.user.is_agent:
-            raise PermissionDenied("User is not an agent")
+            raise AgentPermissionRequired()
         return ReferralEarning.objects.filter(agent=self.request.user)
 
-class ReferralLinkPaymentView(APIView):
+class ReferralInfoView(APIView):
     """
-    API endpoint for managing referral link payments and extensions
+    API endpoint for getting referral code information (now free for all users)
     """
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        """Get current payment status and pricing information"""
-        if not request.user.is_agent:
-            return Response(
-                {"detail": "User is not an agent"},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        # Get current status
-        user = request.user
-        now = timezone.now()
-        
-        response_data = {
-            'current_status': {
-                'is_active': user.referral_link_active,
-                'payment_status': user.referral_link_payment_status,
-                'expires_at': user.referral_link_expires_at,
-                'days_remaining': None,
-                'referral_code': user.referral_code
-            },
-            'pricing': {
-                'monthly_rate': 5000,  # Base monthly rate
-                'extension_discount': 10,  # 10% discount for extensions
-            }
-        }
-
-        # Calculate days remaining if active
-        if user.referral_link_active and user.referral_link_expires_at:
-            if user.referral_link_expires_at > now:
-                days_remaining = (user.referral_link_expires_at - now).days
-                response_data['current_status']['days_remaining'] = days_remaining
-
-        return Response(response_data)
-
-    def post(self, request):
-        """Process new payment or extension"""
-        if not request.user.is_agent:
-            return Response(
-                {"detail": "User is not an agent"},
-                status=status.HTTP_403_FORBIDDEN
-            )
-
-        serializer = ReferralLinkPaymentSerializer(data=request.data)
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-        user = request.user
-        duration = serializer.validated_data['payment_duration']
-        amount = serializer.validated_data['payment_amount']
-
-        # Apply discount for extensions if link is still active
-        now = timezone.now()
-        is_extension = (user.referral_link_active and 
-                       user.referral_link_expires_at and 
-                       user.referral_link_expires_at > now)
-        
-        if is_extension:
-            amount = amount * 0.9  # 10% discount for extensions
-
-        # Generate referral code if not exists
-        if not user.referral_code:
-            user.referral_code = generate_referral_code()
-
-        # Update payment status
-        user.referral_link_payment_status = 'PROCESSING'
-        user.save()
-
+        """Get referral code and earnings information"""
         try:
-            # Simulate payment processing
-            # In reality, you would integrate with your payment provider here
-            payment_successful = True  # Replace with actual payment processing
-
-            if payment_successful:
-                user.referral_link_active = True
-                user.referral_link_payment_status = 'PAID'
-                
-                # For extensions, add to existing expiration date if still valid
-                if is_extension and user.referral_link_expires_at > now:
-                    user.referral_link_expires_at = user.referral_link_expires_at + timedelta(days=30 * duration)
-                else:
-                    user.referral_link_expires_at = now + timedelta(days=30 * duration)
-                
-                user.save()
-
-                return Response({
-                    "detail": "Payment successful",
-                    "is_extension": is_extension,
-                    "expires_at": user.referral_link_expires_at,
-                    "referral_code": user.referral_code,
-                    "amount_paid": amount
-                })
+            settings_obj = ReferralSettings.get_solo()
+            user = request.user
+            
+            # Determine user's earning percentage based on their type
+            if hasattr(user, 'is_super_agent') and user.is_super_agent:
+                earning_percentage = settings_obj.super_agent_percentage
+                user_type = 'Super Agent'
+            elif hasattr(user, 'super_agent') and user.super_agent:
+                earning_percentage = settings_obj.sub_agent_percentage
+                user_type = 'Sub Agent'
             else:
-                user.referral_link_payment_status = 'UNPAID'
-                user.save()
-                return Response(
-                    {"detail": "Payment failed"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
+                earning_percentage = settings_obj.regular_referral_percentage
+                user_type = 'Regular User'
 
+            return Response({
+                'referral_code': user.referral_code,
+                'total_earnings': float(user.total_referral_earnings or 0),
+                'referral_system_active': settings_obj.referral_system_active,
+                'earning_percentage': float(earning_percentage),
+                'minimum_subscription_amount': float(settings_obj.minimum_subscription_amount),
+                'user_type': user_type,
+                'earnings_info': {
+                    'description': 'Earn when referred users purchase monthly subscriptions',
+                    'percentage': f'{earning_percentage}%',
+                    'minimum_amount': f'₦{settings_obj.minimum_subscription_amount}',
+                    'user_type': user_type
+                }
+            }, status=status.HTTP_200_OK)
+            
         except Exception as e:
-            user.referral_link_payment_status = 'UNPAID'
-            user.save()
-            return Response(
-                {"detail": "Payment processing failed"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f'Error in ReferralInfoView: {str(e)}')
+            
+            # Return basic info even if settings fail
+            return Response({
+                'referral_code': request.user.referral_code,
+                'total_earnings': float(getattr(request.user, 'total_referral_earnings', 0) or 0),
+                'referral_system_active': True,
+                'earning_percentage': 8.0,  # Default fallback
+                'minimum_subscription_amount': 1000.0,
+                'user_type': 'Regular User',
+                'earnings_info': {
+                    'description': 'Earn when referred users purchase monthly subscriptions',
+                    'percentage': '8.0%',
+                    'minimum_amount': '₦1000',
+                    'user_type': 'Regular User'
+                },
+                'error': 'Settings not configured yet - showing defaults'
+            }, status=status.HTTP_200_OK)
 
 class ReferredUsersListView(generics.ListAPIView):
     """
@@ -1359,7 +1310,7 @@ class ReferredUsersListView(generics.ListAPIView):
 
     def get_queryset(self):
         if not self.request.user.is_agent:
-            raise PermissionDenied("User is not an agent")
+            raise AgentPermissionRequired()
         return User.objects.filter(agent_referred_by=self.request.user)
 
 class AgentUserRegistrationView(generics.CreateAPIView):
@@ -1470,22 +1421,21 @@ class AgentUserRegistrationView(generics.CreateAPIView):
                 user.agent_referred_by = request.user
                 user.save()
                 
-                # Create signup bonus for the agent
-                ReferralEarning.objects.create(
-                    agent=request.user,
-                    referred_user=user,
-                    earning_type='SIGNUP',
-                    amount=1000,  # Adjust bonus amount as needed
-                    description=f"Signup bonus for registering user {user.email}"
-                )
+                # No earnings created on signup - only on subscription purchase
+                # Store referral relationship for future subscription earnings
+                if request.user.referral_code:
+                    user.referred_by_code = request.user.referral_code
+                    user.save()
                 
-                # If the new user is intended to be an agent, collect and submit agent application for admin approval
+                # Determine if this is an agent signup
                 intends_agent = (
                     str(request.data.get('is_agent', '')).lower() in ['1', 'true', 'yes']
                     or request.data.get('business_type') == 'AGENT'
                     or isinstance(request.data.get('agent_application'), dict)
                     or isinstance(request.data.get('agent_application'), str)
                 )
+                
+                # If the new user is intended to be an agent, collect and submit agent application for admin approval
                 if intends_agent:
                     app_payload = request.data.get('agent_application') or {}
                     # Parse JSON string payload if necessary
@@ -1856,11 +1806,13 @@ class AdminAgentUserRegistrationView(generics.CreateAPIView):
         user = serializer.save()
         
         # Create referral earning record
+        # Use admin-configured earning for direct registration
+        direct_earning = ReferralSettings.get_solo().direct_registration_earning
         ReferralEarning.objects.create(
             agent=agent,
             referred_user=user,
             earning_type='DIRECT_REGISTRATION',
-            amount=settings.DIRECT_REGISTRATION_EARNING,
+            amount=direct_earning,
             payment_status='PENDING'
         )
         
@@ -1942,3 +1894,401 @@ class AdminBulkAgentUserRegistrationView(generics.GenericAPIView):
             },
             "results": results
         }, status=status.HTTP_200_OK)
+
+
+class SuperAgentManagementView(APIView):
+    """
+    API endpoint for managing super agent and sub-agent relationships
+    """
+    permission_classes = [IsAuthenticated]
+    
+    def get(self, request):
+        """Get super agent information and sub-agents list"""
+        user = request.user
+        
+        if not user.is_agent:
+            raise AgentPermissionRequired()
+        
+        response_data = {
+            'agent_info': {
+                'is_super_agent': user.is_super_agent,
+                'referral_code': user.referral_code,
+                'referral_link_active': user.referral_link_active,
+                'can_use_super_agent_code': user.can_use_super_agent_code,
+            },
+            'super_agent_info': None,
+            'sub_agents': []
+        }
+        
+        # If this agent belongs to a super agent
+        if user.super_agent:
+            response_data['super_agent_info'] = {
+                'id': user.super_agent.id,
+                'email': user.super_agent.email,
+                'full_name': user.super_agent.full_name,
+                'referral_code': user.super_agent.referral_code,
+                'joined_at': user.super_agent_joined_at
+            }
+        
+        # If this is a super agent, get sub-agents
+        if user.is_super_agent:
+            sub_agents = User.objects.filter(
+                super_agent=user,
+                is_agent=True
+            ).values(
+                'id', 'email', 'full_name', 'is_agent_active', 
+                'super_agent_joined_at', 'total_referral_earnings'
+            )
+            
+            response_data['sub_agents'] = list(sub_agents)
+        
+        return Response(response_data)
+    
+    def post(self, request):
+        """Join a super agent or manage sub-agent relationships"""
+        action = request.data.get('action')
+        
+        if action == 'join_super_agent':
+            return self._join_super_agent(request)
+        elif action == 'leave_super_agent':
+            return self._leave_super_agent(request)
+        elif action == 'remove_sub_agent':
+            return self._remove_sub_agent(request)
+        else:
+            return Response(
+                {"detail": "Invalid action. Use 'join_super_agent', 'leave_super_agent', or 'remove_sub_agent'"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+    
+    def _join_super_agent(self, request):
+        """Allow an agent to join under a super agent"""
+        from django.utils import timezone
+        
+        user = request.user
+        super_agent_code = request.data.get('super_agent_code')
+        
+        if not super_agent_code:
+            return Response(
+                {"detail": "super_agent_code is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Find the super agent
+        try:
+            super_agent = User.objects.get(
+                referral_code=super_agent_code,
+                is_super_agent=True,
+                referral_link_active=True
+            )
+        except User.DoesNotExist:
+            return Response(
+                {"detail": "Invalid or inactive super agent code"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Prevent joining yourself
+        if super_agent == user:
+            return Response(
+                {"detail": "Cannot join yourself as super agent"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Prevent super agents from joining other super agents
+        if user.is_super_agent:
+            return Response(
+                {"detail": "Super agents cannot join other super agents"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Update user to join super agent
+        user.super_agent = super_agent
+        user.super_agent_joined_at = timezone.now()
+        user.can_use_super_agent_code = True
+        user.save()
+        
+        return Response({
+            "detail": f"Successfully joined super agent {super_agent.email}",
+            "super_agent": {
+                "email": super_agent.email,
+                "referral_code": super_agent.referral_code
+            }
+        })
+    
+    def _leave_super_agent(self, request):
+        """Allow a sub-agent to leave their super agent"""
+        user = request.user
+        
+        if not user.super_agent:
+            return Response(
+                {"detail": "You are not under any super agent"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        super_agent_email = user.super_agent.email
+        user.super_agent = None
+        user.super_agent_joined_at = None
+        user.can_use_super_agent_code = False
+        user.save()
+        
+        return Response({
+            "detail": f"Successfully left super agent {super_agent_email}"
+        })
+    
+    def _remove_sub_agent(self, request):
+        """Allow a super agent to remove a sub-agent"""
+        user = request.user
+        sub_agent_id = request.data.get('sub_agent_id')
+        
+        if not user.is_super_agent:
+            return Response(
+                {"detail": "Only super agents can remove sub-agents"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        if not sub_agent_id:
+            return Response(
+                {"detail": "sub_agent_id is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            sub_agent = User.objects.get(
+                id=sub_agent_id,
+                super_agent=user
+            )
+        except User.DoesNotExist:
+            return Response(
+                {"detail": "Sub-agent not found or not under your management"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        sub_agent_email = sub_agent.email
+        sub_agent.super_agent = None
+        sub_agent.super_agent_joined_at = None
+        sub_agent.can_use_super_agent_code = False
+        sub_agent.save()
+        
+        return Response({
+            "detail": f"Successfully removed sub-agent {sub_agent_email}"
+        })
+
+
+class ReferralCodeValidationView(APIView):
+    """
+    API endpoint for validating referral codes
+    """
+    permission_classes = [AllowAny]
+    
+    def post(self, request):
+        """Validate a referral code"""
+        referral_code = request.data.get('referral_code')
+        
+        if not referral_code:
+            return Response(
+                {"detail": "referral_code is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            super_agent = User.objects.get(
+                referral_code=referral_code,
+                is_super_agent=True,
+                referral_link_active=True
+            )
+            
+            return Response({
+                "valid": True,
+                "super_agent": {
+                    "email": super_agent.email,
+                    "full_name": super_agent.full_name,
+                    "company_name": super_agent.company_name
+                },
+                "message": f"Valid referral code from {super_agent.full_name}"
+            })
+            
+        except User.DoesNotExist:
+            return Response({
+                "valid": False,
+                "message": "Invalid or inactive referral code"
+            })
+
+
+class MultiLevelEarningsView(generics.ListAPIView):
+    """
+    API endpoint for viewing multi-level referral earnings breakdown
+    """
+    serializer_class = ReferralEarningSerializer
+    permission_classes = [IsAuthenticated]
+    filter_backends = [filters.OrderingFilter, filters.SearchFilter]
+    ordering_fields = ['created_at', 'amount', 'earning_type']
+    search_fields = ['earning_type', 'description']
+    ordering = ['-created_at']
+    
+    def get_queryset(self):
+        user = self.request.user
+        
+        if not user.is_agent:
+            raise AgentPermissionRequired()
+        
+        # Get all earnings where user is either the agent or the super agent
+        queryset = ReferralEarning.objects.filter(
+            models.Q(agent=user) | models.Q(super_agent=user)
+        ).select_related('agent', 'referred_user', 'super_agent', 'actual_referrer')
+        
+        # Filter by earning type if specified
+        earning_type = self.request.query_params.get('earning_type')
+        if earning_type:
+            queryset = queryset.filter(earning_type=earning_type)
+        
+        return queryset
+    
+    def list(self, request, *args, **kwargs):
+        """Override to add summary statistics"""
+        queryset = self.get_queryset()
+        page = self.paginate_queryset(queryset)
+        
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            response = self.get_paginated_response(serializer.data)
+        else:
+            serializer = self.get_serializer(queryset, many=True)
+            response = Response(serializer.data)
+        
+        # Add summary statistics
+        summary = queryset.aggregate(
+            total_earnings=models.Sum('amount'),
+            super_agent_earnings=models.Sum('amount', filter=models.Q(super_agent=request.user)),
+            sub_agent_earnings=models.Sum('amount', filter=models.Q(agent=request.user)),
+            total_count=models.Count('id')
+        )
+        
+        response.data['summary'] = {
+            'total_earnings': summary['total_earnings'] or 0,
+            'super_agent_earnings': summary['super_agent_earnings'] or 0,
+            'sub_agent_earnings': summary['sub_agent_earnings'] or 0,
+            'total_transactions': summary['total_count'] or 0
+        }
+        
+        return response
+
+
+class NewsletterSubscribeView(APIView):
+    """
+    API endpoint for newsletter subscription.
+    Allows anyone to subscribe to the newsletter with just an email.
+    """
+    permission_classes = [AllowAny]
+    
+    def post(self, request):
+        try:
+            email = request.data.get('email')
+            
+            if not email:
+                return Response({
+                    'message': 'Email is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Validate email format
+            from django.core.validators import validate_email
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            
+            try:
+                validate_email(email)
+            except DjangoValidationError:
+                return Response({
+                    'message': 'Please enter a valid email address'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Import the Subscriber model
+            from .models import Subscriber
+            
+            # Use get_or_create to avoid duplicates
+            subscriber, created = Subscriber.objects.get_or_create(
+                email=email,
+                defaults={'is_active': True}
+            )
+            
+            if created:
+                return Response({
+                    'message': 'Successfully subscribed to newsletter!'
+                }, status=status.HTTP_201_CREATED)
+            else:
+                # Check if the subscription was previously deactivated
+                if not subscriber.is_active:
+                    subscriber.is_active = True
+                    subscriber.save()
+                    return Response({
+                        'message': 'Successfully resubscribed to newsletter!'
+                    }, status=status.HTTP_200_OK)
+                else:
+                    return Response({
+                        'message': 'Email is already subscribed to newsletter'
+                    }, status=status.HTTP_200_OK)
+                    
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Newsletter subscription error: {str(e)}")
+            return Response({
+                'message': 'An error occurred while processing your subscription'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class NewsletterUnsubscribeView(APIView):
+    """
+    API endpoint for newsletter unsubscription.
+    Allows anyone to unsubscribe from the newsletter with just an email.
+    """
+    permission_classes = [AllowAny]
+    
+    def post(self, request):
+        try:
+            email = request.data.get('email')
+            
+            if not email:
+                return Response({
+                    'message': 'Email is required'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Validate email format
+            from django.core.validators import validate_email
+            from django.core.exceptions import ValidationError as DjangoValidationError
+            
+            try:
+                validate_email(email)
+            except DjangoValidationError:
+                return Response({
+                    'message': 'Please enter a valid email address'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            # Import the Subscriber model
+            from .models import Subscriber
+            
+            try:
+                # Find the subscriber
+                subscriber = Subscriber.objects.get(email=email)
+                
+                if subscriber.is_active:
+                    # Deactivate the subscription
+                    subscriber.is_active = False
+                    subscriber.save()
+                    return Response({
+                        'message': 'Successfully unsubscribed from newsletter!'
+                    }, status=status.HTTP_200_OK)
+                else:
+                    return Response({
+                        'message': 'Email is already unsubscribed from newsletter'
+                    }, status=status.HTTP_200_OK)
+                    
+            except Subscriber.DoesNotExist:
+                return Response({
+                    'message': 'Email address not found in newsletter subscription list'
+                }, status=status.HTTP_404_NOT_FOUND)
+                    
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Newsletter unsubscription error: {str(e)}")
+            return Response({
+                'message': 'An error occurred while processing your unsubscription'
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

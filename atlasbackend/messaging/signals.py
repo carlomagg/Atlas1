@@ -17,13 +17,17 @@ def handle_agent_state_chat_room(sender, instance, created, **kwargs):
         return
 
     # Get or create the chat room for the agent's state
-    chat_room, _ = ChatRoom.objects.get_or_create(
-        state=instance.state,
-        defaults={
-            'name': f"{instance.state} Agents Chat Room",
-            'description': f"Chat room for agents in {instance.state}"
-        }
-    )
+    try:
+        chat_room, _ = ChatRoom.objects.get_or_create(
+            state=instance.state,
+            defaults={
+                'name': f"{instance.state} Agents Chat Room",
+                'description': f"Chat room for agents in {instance.state}"
+            }
+        )
+    except ChatRoom.MultipleObjectsReturned:
+        # If multiple chat rooms exist for this state, use the first one
+        chat_room = ChatRoom.objects.filter(state=instance.state).first()
 
     # Add the agent to the chat room if not already a member
     ChatRoomMembership.objects.get_or_create(

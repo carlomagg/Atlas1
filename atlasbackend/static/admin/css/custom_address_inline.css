@@ -1,0 +1,82 @@
+/* Custom styles for Company Address Inline management */
+
+.inline-group .tabular .form-row {
+    border-bottom: 1px solid #ddd;
+}
+
+.inline-group .tabular .form-row:hover {
+    background-color: #f8f9fa;
+}
+
+/* Highlight head office rows */
+.inline-group .tabular .form-row.head-office {
+    background-color: #e8f5e8;
+    border-left: 3px solid #28a745;
+}
+
+/* Style for address inline headers */
+.inline-group h2 {
+    background: linear-gradient(135deg, #007cba 0%, #0056b3 100%);
+    color: white;
+    padding: 10px 15px;
+    margin: 0 0 10px 0;
+    border-radius: 5px;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+/* Add address button styling */
+.add-row a {
+    background: #28a745;
+    color: white !important;
+    padding: 8px 15px;
+    border-radius: 4px;
+    text-decoration: none;
+    font-weight: 500;
+    display: inline-block;
+    margin-top: 10px;
+}
+
+.add-row a:hover {
+    background: #218838;
+    color: white !important;
+}
+
+/* Delete checkbox styling */
+.delete {
+    background-color: #f8d7da;
+    border-left: 3px solid #dc3545;
+}
+
+/* Field styling */
+.field-country select,
+.field-state_region input,
+.field-city input,
+.field-street_address input {
+    width: 100%;
+    min-width: 120px;
+}
+
+.field-is_head_office input[type="checkbox"] {
+    transform: scale(1.2);
+    margin: 5px;
+}
+
+/* Responsive adjustments */
+@media (max-width: 1024px) {
+    .inline-group .tabular td,
+    .inline-group .tabular th {
+        padding: 5px;
+        font-size: 12px;
+    }
+}
+
+/* Address summary styling */
+.field-address_summary .readonly {
+    max-height: 300px;
+    overflow-y: auto;
+    border: 1px solid #ddd;
+    padding: 10px;
+    border-radius: 4px;
+    background-color: #f8f9fa;
+}

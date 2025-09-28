@@ -2,25 +2,31 @@ from django.shortcuts import render
 from rest_framework import viewsets, status, generics, filters
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.decorators import action
+from rest_framework.decorators import action, authentication_classes, permission_classes, api_view
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.conf import settings
 from django.core.mail import send_mail
-from rest_framework.permissions import IsAuthenticated, IsAdminUser
+from rest_framework.permissions import IsAuthenticated, IsAdminUser, AllowAny
 from rest_framework import serializers
 from django.utils import timezone
 from django.db import models
 import random
+import uuid
+import os
 from datetime import datetime, timedelta
+import cloudinary.uploader
 
-from .models import Permission, Role, UserRole
+from .models import Permission, Role, UserRole, ContactAdmin, QuickGuide, RichTextImage
 from .serializers import (
     PermissionSerializer, PermissionListSerializer,
     RoleSerializer, RoleListSerializer, 
     UserRoleSerializer, AdminUserCreateSerializer, 
     UserToAdminSerializer, UserCreatedByAdminSerializer,
-    UserPermissionsSerializer
+    UserPermissionsSerializer, ContactAdminSerializer,
+    ContactAdminResponseSerializer, QuickGuideSerializer,
+    QuickGuideListSerializer, QuickGuidePublicSerializer,
+    QuickGuideCreateSerializer, QuickGuideStatsSerializer
 )
 from .permissions import IsAdmin, HasAdminPermission, HasSpecificPermission
 from accounts.models import PreRegistration, AgentApplication, BusinessVerification
@@ -866,3 +872,471 @@ class AdminChartDataView(APIView):
                 {"error": f"An error occurred while processing the chart data: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+
+# Contact Admin Views
+class ContactAdminCreateView(generics.CreateAPIView):
+    """
+    Public endpoint for users to submit contact admin forms
+    No authentication required - allows both guests and authenticated users
+    """
+    queryset = ContactAdmin.objects.all()
+    serializer_class = ContactAdminSerializer
+    permission_classes = []  # No authentication required
+    
+    def perform_create(self, serializer):
+        """Save the contact submission and send notification email"""
+        contact_submission = serializer.save()
+        
+        # Send notification email to admin
+        try:
+            admin_emails = User.objects.filter(is_admin=True, is_active=True).values_list('email', flat=True)
+            if admin_emails:
+                subject = f"New Contact Admin Submission - {contact_submission.full_name}"
+                message = f"""
+New contact admin submission received:
+
+Name: {contact_submission.full_name}
+Company: {contact_submission.company_name or 'Not provided'}
+Email: {contact_submission.email_address}
+Country/Region: {contact_submission.country_region}
+
+Business Purposes:
+{', '.join(contact_submission.business_purposes_display)}
+
+Message:
+{contact_submission.comments}
+
+Submitted at: {contact_submission.created_at.strftime('%Y-%m-%d %H:%M:%S')}
+
+Please log in to the admin panel to respond to this inquiry.
+                """
+                
+                send_mail(
+                    subject=subject,
+                    message=message,
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=list(admin_emails),
+                    fail_silently=True
+                )
+        except Exception as e:
+            print(f"Error sending contact admin notification email: {str(e)}")
+
+
+class ContactAdminListView(generics.ListAPIView):
+    """
+    Admin endpoint to list all contact submissions
+    Requires admin authentication
+    """
+    queryset = ContactAdmin.objects.all()
+    serializer_class = ContactAdminSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['full_name', 'email_address', 'company_name', 'country_region']
+    ordering_fields = ['created_at', 'status', 'full_name']
+    ordering = ['-created_at']
+    
+    def get_queryset(self):
+        """Filter by status if provided"""
+        queryset = super().get_queryset()
+        status_filter = self.request.query_params.get('status', None)
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+        return queryset
+
+
+class ContactAdminDetailView(generics.RetrieveUpdateAPIView):
+    """
+    Admin endpoint to view and respond to specific contact submissions
+    Requires admin authentication
+    """
+    queryset = ContactAdmin.objects.all()
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def get_serializer_class(self):
+        """Use different serializers for GET and PUT/PATCH"""
+        if self.request.method in ['PUT', 'PATCH']:
+            return ContactAdminResponseSerializer
+        return ContactAdminSerializer
+    
+    def update(self, request, *args, **kwargs):
+        """Update contact submission with admin response and send notification"""
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        
+        # Save the response
+        updated_instance = serializer.save()
+        
+        # Send notification email to the user if admin responded
+        if 'admin_response' in request.data and updated_instance.admin_response:
+            try:
+                subject = f"Response to Your Atlas-WD Inquiry - {updated_instance.full_name}"
+                message = f"""
+Dear {updated_instance.full_name},
+
+Thank you for contacting Atlas-WD. We have reviewed your inquiry and here is our response:
+
+{updated_instance.admin_response}
+
+If you have any further questions, please don't hesitate to contact us.
+
+Best regards,
+Atlas-WD Team
+                """
+                
+                send_mail(
+                    subject=subject,
+                    message=message,
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[updated_instance.email_address],
+                    fail_silently=True
+                )
+            except Exception as e:
+                print(f"Error sending response email to user: {str(e)}")
+        
+        return Response(ContactAdminSerializer(updated_instance).data)
+
+
+class ContactAdminStatsView(APIView):
+    """
+    Admin endpoint to get contact submission statistics
+    """
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def get(self, request):
+        """Return contact submission statistics"""
+        from django.db.models import Count
+        
+        # Total submissions
+        total_submissions = ContactAdmin.objects.count()
+        
+        # Submissions by status
+        status_stats = ContactAdmin.objects.values('status').annotate(
+            count=Count('id')
+        ).order_by('status')
+        
+        # Recent submissions (last 30 days)
+        thirty_days_ago = timezone.now() - timedelta(days=30)
+        recent_submissions = ContactAdmin.objects.filter(
+            created_at__gte=thirty_days_ago
+        ).count()
+        
+        # Business purpose distribution
+        all_purposes = []
+        for submission in ContactAdmin.objects.all():
+            all_purposes.extend(submission.business_purposes)
+        
+        purpose_stats = {}
+        for purpose in all_purposes:
+            purpose_stats[purpose] = purpose_stats.get(purpose, 0) + 1
+        
+        return Response({
+            'total_submissions': total_submissions,
+            'status_distribution': {item['status']: item['count'] for item in status_stats},
+            'recent_submissions_30_days': recent_submissions,
+            'business_purpose_distribution': purpose_stats,
+            'pending_responses': ContactAdmin.objects.filter(status='pending').count()
+        })
+
+
+# Quick Guide Management Views
+class QuickGuideViewSet(viewsets.ModelViewSet):
+    """
+    ViewSet for managing Quick Guides (Admin only)
+    """
+    queryset = QuickGuide.objects.all()
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['title', 'description', 'tags']
+    ordering_fields = ['title', 'guide_type', 'order', 'created_at', 'view_count']
+    ordering = ['guide_type', 'order', 'title']
+    
+    def get_serializer_class(self):
+        """Return appropriate serializer based on action"""
+        if self.action == 'create':
+            return QuickGuideCreateSerializer
+        elif self.action == 'list':
+            return QuickGuideListSerializer
+        return QuickGuideSerializer
+    
+    def get_queryset(self):
+        """Filter queryset based on query parameters"""
+        queryset = QuickGuide.objects.select_related('created_by', 'updated_by')
+        
+        # Filter by guide type
+        guide_type = self.request.query_params.get('guide_type')
+        if guide_type:
+            queryset = queryset.filter(guide_type=guide_type)
+        
+        # Filter by status
+        status = self.request.query_params.get('status')
+        if status:
+            queryset = queryset.filter(status=status)
+        
+        # Filter by featured
+        is_featured = self.request.query_params.get('is_featured')
+        if is_featured is not None:
+            queryset = queryset.filter(is_featured=is_featured.lower() == 'true')
+        
+        # Filter by beginner friendly
+        is_beginner_friendly = self.request.query_params.get('is_beginner_friendly')
+        if is_beginner_friendly is not None:
+            queryset = queryset.filter(is_beginner_friendly=is_beginner_friendly.lower() == 'true')
+        
+        return queryset
+    
+    @action(detail=True, methods=['post'])
+    def increment_view(self, request, pk=None):
+        """Increment view count for a guide"""
+        guide = self.get_object()
+        guide.increment_view_count()
+        return Response({'message': 'View count incremented', 'view_count': guide.view_count})
+    
+    @action(detail=True, methods=['post'])
+    def increment_download(self, request, pk=None):
+        """Increment download count for a guide"""
+        guide = self.get_object()
+        guide.increment_download_count()
+        return Response({'message': 'Download count incremented', 'download_count': guide.download_count})
+    
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """Get Quick Guide statistics"""
+        from django.db.models import Count, Sum
+        
+        # Basic counts
+        total_guides = QuickGuide.objects.count()
+        published_guides = QuickGuide.objects.filter(status='published').count()
+        draft_guides = QuickGuide.objects.filter(status='draft').count()
+        archived_guides = QuickGuide.objects.filter(status='archived').count()
+        featured_guides = QuickGuide.objects.filter(is_featured=True).count()
+        
+        # Analytics
+        total_views = QuickGuide.objects.aggregate(Sum('view_count'))['view_count__sum'] or 0
+        total_downloads = QuickGuide.objects.aggregate(Sum('download_count'))['download_count__sum'] or 0
+        
+        # Guides by type
+        guides_by_type = dict(QuickGuide.objects.values('guide_type').annotate(
+            count=Count('id')
+        ).values_list('guide_type', 'count'))
+        
+        # Recent guides (last 10)
+        recent_guides = QuickGuide.objects.select_related('created_by').order_by('-created_at')[:10]
+        
+        stats_data = {
+            'total_guides': total_guides,
+            'published_guides': published_guides,
+            'draft_guides': draft_guides,
+            'archived_guides': archived_guides,
+            'featured_guides': featured_guides,
+            'total_views': total_views,
+            'total_downloads': total_downloads,
+            'guides_by_type': guides_by_type,
+            'recent_guides': recent_guides
+        }
+        
+        serializer = QuickGuideStatsSerializer(stats_data)
+        return Response(serializer.data)
+
+
+class QuickGuidePublicListView(generics.ListAPIView):
+    """
+    Public view for listing published Quick Guides (accessible to all users)
+    """
+    serializer_class = QuickGuidePublicSerializer
+    permission_classes = [AllowAny]
+    authentication_classes = []  # Disable authentication completely for public endpoints
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ['title', 'description', 'tags']
+    ordering_fields = ['title', 'guide_type', 'order', 'created_at', 'view_count']
+    ordering = ['guide_type', 'order', 'title']
+    
+    def get_queryset(self):
+        """Return only published guides for public access"""
+        queryset = QuickGuide.objects.filter(status='published')
+        
+        # Filter by guide type
+        guide_type = self.request.query_params.get('guide_type')
+        if guide_type:
+            queryset = queryset.filter(guide_type=guide_type)
+        
+        # Filter by featured
+        is_featured = self.request.query_params.get('is_featured')
+        if is_featured is not None:
+            queryset = queryset.filter(is_featured=is_featured.lower() == 'true')
+        
+        # Filter by beginner friendly
+        is_beginner_friendly = self.request.query_params.get('is_beginner_friendly')
+        if is_beginner_friendly is not None:
+            queryset = queryset.filter(is_beginner_friendly=is_beginner_friendly.lower() == 'true')
+        
+        return queryset
+
+
+class QuickGuidePublicDetailView(generics.RetrieveAPIView):
+    """
+    Public view for retrieving a specific published Quick Guide
+    """
+    serializer_class = QuickGuidePublicSerializer
+    permission_classes = [AllowAny]
+    authentication_classes = []  # Disable authentication completely for public endpoints
+    lookup_field = 'pk'
+    
+    def get_queryset(self):
+        """Return only published guides for public access"""
+        return QuickGuide.objects.filter(status='published')
+    
+    def retrieve(self, request, *args, **kwargs):
+        """Retrieve guide and increment view count"""
+        instance = self.get_object()
+        instance.increment_view_count()
+        serializer = self.get_serializer(instance)
+        return Response(serializer.data)
+
+
+class QuickGuideTypesView(APIView):
+    """
+    View to get available guide types and their counts
+    """
+    permission_classes = [AllowAny]
+    authentication_classes = []  # Disable authentication completely for public endpoints
+    
+    def get(self, request):
+        """Return guide types with counts"""
+        from django.db.models import Count
+        
+        # Get all guide types with their counts
+        guide_types = QuickGuide.objects.values('guide_type').annotate(
+            count=Count('id'),
+            published_count=Count('id', filter=models.Q(status='published'))
+        ).order_by('guide_type')
+        
+        # Format the response
+        types_data = []
+        for item in guide_types:
+            guide_type_display = dict(QuickGuide.GUIDE_TYPE_CHOICES).get(
+                item['guide_type'], item['guide_type']
+            )
+            types_data.append({
+                'value': item['guide_type'],
+                'label': guide_type_display,
+                'total_count': item['count'],
+                'published_count': item['published_count']
+            })
+        
+        return Response({
+            'guide_types': types_data,
+            'choices': [{'value': choice[0], 'label': choice[1]} for choice in QuickGuide.GUIDE_TYPE_CHOICES]
+        })
+
+
+# Alternative function-based views for public access (if class-based views don't work)
+@authentication_classes([])
+@permission_classes([AllowAny])
+def quick_guides_public_list(request):
+    """Function-based view for public quick guides list"""
+    if request.method == 'GET':
+        queryset = QuickGuide.objects.filter(status='published')
+        
+        # Apply filters
+        guide_type = request.GET.get('guide_type')
+        if guide_type:
+            queryset = queryset.filter(guide_type=guide_type)
+        
+        is_featured = request.GET.get('is_featured')
+        if is_featured is not None:
+            queryset = queryset.filter(is_featured=is_featured.lower() == 'true')
+        
+        is_beginner_friendly = request.GET.get('is_beginner_friendly')
+        if is_beginner_friendly is not None:
+            queryset = queryset.filter(is_beginner_friendly=is_beginner_friendly.lower() == 'true')
+        
+        # Apply ordering
+        ordering = request.GET.get('ordering', 'guide_type,order,title')
+        if ordering:
+            order_fields = [field.strip() for field in ordering.split(',')]
+            queryset = queryset.order_by(*order_fields)
+        
+        serializer = QuickGuidePublicSerializer(queryset, many=True)
+        return Response(serializer.data)
+    
+    return Response({'error': 'Method not allowed'}, status=405)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])  # Allow both authenticated and anonymous users
+def upload_rich_text_image(request):
+    """
+    Upload image for rich text editor content using Cloudinary
+    """
+    if 'image' not in request.FILES:
+        return Response({'error': 'No image file provided'}, status=status.HTTP_400_BAD_REQUEST)
+    
+    image_file = request.FILES['image']
+    
+    # Validate file size (5MB limit)
+    if image_file.size > 5 * 1024 * 1024:
+        return Response({'error': 'File too large. Maximum size is 5MB.'}, status=status.HTTP_400_BAD_REQUEST)
+    
+    # Validate file type
+    allowed_types = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp']
+    if image_file.content_type not in allowed_types:
+        return Response({'error': 'Invalid file type. Only JPG, PNG, GIF, and WebP are allowed.'}, status=status.HTTP_400_BAD_REQUEST)
+    
+    try:
+        # Generate unique filename
+        file_extension = os.path.splitext(image_file.name)[1].lower()
+        unique_filename = f"rich_text_{uuid.uuid4()}{file_extension}"
+        
+        # Upload to Cloudinary with specific folder for rich text images
+        upload_result = cloudinary.uploader.upload(
+            image_file,
+            public_id=f"rich-text-images/{unique_filename}",
+            resource_type="image",
+            folder="rich-text-images",
+            transformation=[
+                {'quality': 'auto:good'},  # Optimize quality
+                {'fetch_format': 'auto'},  # Auto format selection
+                {'width': 1200, 'height': 1200, 'crop': 'limit'}  # Limit max dimensions
+            ]
+        )
+        
+        # Get client IP address
+        def get_client_ip(request):
+            x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
+            if x_forwarded_for:
+                ip = x_forwarded_for.split(',')[0]
+            else:
+                ip = request.META.get('REMOTE_ADDR')
+            return ip
+        
+        # Save image record to database
+        rich_text_image = RichTextImage.objects.create(
+            image_url=upload_result['secure_url'],
+            public_id=upload_result['public_id'],
+            original_filename=image_file.name,
+            file_size=image_file.size,
+            width=upload_result.get('width'),
+            height=upload_result.get('height'),
+            format=upload_result.get('format', '').lower(),
+            uploaded_by=request.user if request.user.is_authenticated else None,
+            ip_address=get_client_ip(request)
+        )
+        
+        return Response({
+            'success': True,
+            'image_url': upload_result['secure_url'],
+            'public_id': upload_result['public_id'],
+            'file_name': image_file.name,
+            'file_size': image_file.size,
+            'width': upload_result.get('width'),
+            'height': upload_result.get('height'),
+            'format': upload_result.get('format'),
+            'database_id': rich_text_image.id,  # Include database ID for reference
+        }, status=status.HTTP_200_OK)
+        
+    except Exception as e:
+        return Response({
+            'error': f'Upload failed: {str(e)}'
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
