@@ -341,4 +341,13 @@ LOGGING = {
 }
 
 # Frontend URL configuration
-FRONTEND_URL = env('FRONTEND_URL', default='http://localhost:5173')
+# Auto-detect environment based on database configuration
+db_engine = os.getenv('DB_ENGINE', 'django.db.backends.sqlite3')
+if db_engine == 'django.db.backends.postgresql':
+    # Production environment (using PostgreSQL)
+    default_frontend_url = 'https://atlaswd.com'
+else:
+    # Development environment (using SQLite)
+    default_frontend_url = 'http://localhost:5173'
+
+FRONTEND_URL = env('FRONTEND_URL', default=default_frontend_url)

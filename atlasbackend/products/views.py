@@ -384,7 +384,7 @@ class GlobalProductSearchView(generics.ListAPIView):
     - product_name: filter by product title (icontains)
     - company_name: filter by seller company name (icontains)
     - atlas_id: filter by seller's atlas_id (iexact)
-    - business_type: filter by seller's business type (ASSOCIATION, RETAILER, MANUFACTURER, DISTRIBUTOR, AGENT)
+    - business_type: filter by seller's business type (ASSOCIATION, RETAILER, MANUFACTURER, DISTRIBUTOR, AGENT, SERVICE_PROVIDER)
 
     Only returns approved and active products. Results are ordered by seller subscription boost,
     then featured, then newest.
@@ -1239,7 +1239,7 @@ class ProductViewSet(viewsets.ModelViewSet):
         Return products filtered by seller's business type
         
         Query parameters:
-        - business_type: ASSOCIATION, RETAILER, MANUFACTURER, DISTRIBUTOR, AGENT
+        - business_type: ASSOCIATION, RETAILER, MANUFACTURER, DISTRIBUTOR, AGENT, SERVICE_PROVIDER
         
         Example: /api/products/by_business_type/?business_type=DISTRIBUTOR
         """
@@ -1247,7 +1247,7 @@ class ProductViewSet(viewsets.ModelViewSet):
         
         if not business_type:
             return Response(
-                {"detail": "business_type parameter is required. Valid values: ASSOCIATION, RETAILER, MANUFACTURER, DISTRIBUTOR, AGENT"},
+                {"detail": "business_type parameter is required. Valid values: ASSOCIATION, RETAILER, MANUFACTURER, DISTRIBUTOR, AGENT, SERVICE_PROVIDER"},
                 status=status.HTTP_400_BAD_REQUEST
             )
         

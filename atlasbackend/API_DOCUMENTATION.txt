@@ -65,7 +65,7 @@ Payload:
     "company_name": "Test Company",
     "country": "US",         // Country code (ISO 3166-1 alpha-2)
     "phone_number": "+12125552368",  // International format with country code
-    "business_type": "ASSOCIATION" // Options: "ASSOCIATION", "RETAILER", "MANUFACTURER", "DISTRIBUTOR"
+    "business_type": "ASSOCIATION" // Options: "ASSOCIATION", "RETAILER", "MANUFACTURER", "DISTRIBUTOR", "AGENT", "SERVICE_PROVIDER"
 }
 
 Response:

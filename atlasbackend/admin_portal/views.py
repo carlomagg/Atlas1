@@ -811,12 +811,12 @@ class AdminChartDataView(APIView):
                 from django.db.models import Count
                 
                 try:
-                    # Assuming there's a business_type field in User or a related model
-                    business_types = User.objects.values('profile__business_type').annotate(
+                    # Get business type distribution from User model
+                    business_types = User.objects.values('business_type').annotate(
                         count=Count('id')
-                    ).exclude(profile__business_type__isnull=True).exclude(profile__business_type='').order_by('-count')
+                    ).exclude(business_type__isnull=True).exclude(business_type='').order_by('-count')
                     
-                    labels = [bt['profile__business_type'] for bt in business_types]
+                    labels = [bt['business_type'] for bt in business_types]
                     data = [bt['count'] for bt in business_types]
                     
                     # If no data available

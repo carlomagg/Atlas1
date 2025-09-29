@@ -274,7 +274,7 @@ function getMockData(chartType) {
         };
     } else if (chartType === 'business_type_distribution') {
         return {
-            labels: ['RETAILER', 'WHOLESALER', 'ASSOCIATION', 'MANUFACTURER', 'DISTRIBUTOR', 'OTHER'],
+            labels: ['RETAILER', 'MANUFACTURER', 'DISTRIBUTOR', 'ASSOCIATION', 'AGENT', 'SERVICE_PROVIDER'],
             datasets: [{
                 label: 'Users by Business Type',
                 data: [120, 85, 65, 45, 35, 25],
