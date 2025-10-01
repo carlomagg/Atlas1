@@ -2797,7 +2797,7 @@ class ProductGroupViewSet(viewsets.ModelViewSet):
     - Admin can manage all product groups
     """
     queryset = ProductGroup.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AllowAny]  # Default to public access, restrict in get_permissions() as needed
     filter_backends = [filters.SearchFilter, filters.OrderingFilter, DjangoFilterBackend]
     search_fields = ['name', 'description']
     ordering_fields = ['name', 'display_order', 'created_at']
@@ -2807,11 +2807,23 @@ class ProductGroupViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         """
         Set permissions based on action:
-        - All actions require authentication (groups are private to creators)
+        - list: Public access when user_id provided, authenticated otherwise
+        - my_groups_with_products: Public access when user_id provided, authenticated for own groups
         - my_groups, seller_groups: Require authentication
         - create, update, delete: Only owner or admin
         """
-        if self.action in ['my_groups', 'my_groups_with_products', 'seller_groups', 'list', 'retrieve', 'products', 'featured']:
+        user_id = self.request.query_params.get('user_id')
+        
+        if self.action == 'list' and user_id:
+            # Allow public access to list when user_id is provided (for public company pages)
+            self.permission_classes = [AllowAny]
+        elif self.action == 'my_groups_with_products':
+            # Allow public access when user_id is provided (for public company pages)
+            if user_id:
+                self.permission_classes = [AllowAny]
+            else:
+                self.permission_classes = [IsAuthenticated]
+        elif self.action in ['my_groups', 'seller_groups', 'list', 'retrieve', 'products', 'featured']:
             self.permission_classes = [IsAuthenticated]
         else:
             self.permission_classes = [IsOwnerOrAdmin]
@@ -2820,6 +2832,10 @@ class ProductGroupViewSet(viewsets.ModelViewSet):
     def get_serializer_class(self):
         """Return appropriate serializer based on action"""
         if self.action == 'list':
+            # If user_id is provided, return detailed serializer with products
+            user_id = self.request.query_params.get('user_id')
+            if user_id:
+                return ProductGroupDetailSerializer
             return ProductGroupListSerializer
         elif self.action in ['create', 'update', 'partial_update']:
             return ProductGroupCreateUpdateSerializer
@@ -2830,11 +2846,14 @@ class ProductGroupViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         """
         Filter queryset based on user role and action:
-        - Public users: Only active groups
+        - Public users: Only active groups (or specific user's groups with user_id param)
         - Authenticated users: Active groups + their own groups
         - Admin: All groups
         """
         user = self.request.user
+        
+        # Check for user_id parameter (for viewing specific seller's groups)
+        user_id = self.request.query_params.get('user_id')
         
         if self.action in ['my_groups']:
             # Only user's own groups
@@ -2847,6 +2866,15 @@ class ProductGroupViewSet(viewsets.ModelViewSet):
             if seller_id:
                 return ProductGroup.objects.filter(created_by_id=seller_id, is_active=True)
             return ProductGroup.objects.none()
+        elif user_id:
+            # Public access to specific user's groups (filtered by user_id parameter)
+            try:
+                from accounts.models import User
+                target_user = User.objects.get(id=user_id)
+                # For public access, only show active groups
+                return ProductGroup.objects.filter(created_by=target_user, is_active=True)
+            except User.DoesNotExist:
+                return ProductGroup.objects.none()
         elif user.is_authenticated and user.is_admin:
             # Admin sees all groups
             return ProductGroup.objects.all()
@@ -2854,8 +2882,36 @@ class ProductGroupViewSet(viewsets.ModelViewSet):
             # Authenticated users see only their own groups (groups are private)
             return ProductGroup.objects.filter(created_by=user)
         else:
-            # No public access to groups (all groups are private)
+            # No public access to groups without user_id parameter
             return ProductGroup.objects.none()
+    
+    def list(self, request, *args, **kwargs):
+        """
+        Override list method to handle approved_only parameter for public access
+        """
+        queryset = self.filter_queryset(self.get_queryset())
+        
+        # Handle approved_only parameter for public access
+        user_id = request.query_params.get('user_id')
+        approved_only = request.query_params.get('approved_only', 'true').lower() == 'true'
+        
+        if user_id and approved_only:
+            # For public access, prefetch only approved products
+            from django.db import models
+            queryset = queryset.prefetch_related(
+                models.Prefetch(
+                    'products',
+                    queryset=Product.objects.filter(status='APPROVED', is_active=True).order_by('-created_at')
+                )
+            )
+        
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = self.get_serializer(queryset, many=True)
+        return Response(serializer.data)
     
     def perform_create(self, serializer):
         """Set the current user as creator"""
@@ -2897,6 +2953,34 @@ class ProductGroupViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
     
     @action(detail=False, methods=['GET'])
+    def test_endpoint(self, request):
+        """Simple test endpoint to verify API is working"""
+        user_id = request.query_params.get('user_id')
+        
+        # Test the main functionality
+        test_info = {
+            'status': 'success',
+            'message': 'Product groups API is working',
+            'user_authenticated': request.user.is_authenticated,
+            'user_id': request.user.id if request.user.is_authenticated else None,
+            'query_params': dict(request.query_params),
+            'endpoint_tests': {}
+        }
+        
+        if user_id:
+            try:
+                from accounts.models import User
+                target_user = User.objects.get(id=user_id)
+                groups_count = ProductGroup.objects.filter(created_by=target_user, is_active=True).count()
+                test_info['endpoint_tests']['user_exists'] = True
+                test_info['endpoint_tests']['user_company'] = target_user.company_name
+                test_info['endpoint_tests']['active_groups_count'] = groups_count
+            except User.DoesNotExist:
+                test_info['endpoint_tests']['user_exists'] = False
+        
+        return Response(test_info)
+
+    @action(detail=False, methods=['GET'])
     def debug_groups(self, request):
         """Debug endpoint to check groups and user info"""
         debug_info = {
@@ -2927,96 +3011,184 @@ class ProductGroupViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['GET'])
     def my_groups_with_products(self, request):
         """
-        Get current user's groups with all products in each group
-        Perfect for displaying seller's grouped products
+        Get seller's groups with all products in each group
+        Perfect for displaying seller's grouped products on public company pages
         
         Query parameters:
-        - status: Filter groups by active/inactive
-        - approved_only: Show only approved products (default: false for owners)
+        - user_id: ID of seller (for public access to any seller's groups)
+        - status: Filter groups by active/inactive (default: active for public)
+        - approved_only: Show only approved products (default: true for public, false for owners)
+        - page_size: Number of products per group (default: 20)
         
         Returns groups with nested products for easy display
         """
-        print(f"DEBUG my_groups_with_products: User: {request.user}")
-        
-        # Get user's groups
-        queryset = ProductGroup.objects.filter(created_by=request.user).select_related('created_by')
-        
-        # Filter by status if provided
-        status_param = request.query_params.get('status')
-        if status_param == 'active':
-            queryset = queryset.filter(is_active=True)
-        elif status_param == 'inactive':
-            queryset = queryset.filter(is_active=False)
-        
-        # Check if we should show only approved products
-        approved_only = request.query_params.get('approved_only', 'false').lower() == 'true'
-        
-        print(f"DEBUG my_groups_with_products: Found {queryset.count()} groups")
-        
-        # Build response with groups and their products
-        groups_data = []
-        for group in queryset:
-            # Get products for this group
-            if approved_only:
-                products = group.get_approved_products()
+        try:
+            user_id = request.query_params.get('user_id')
+            
+            # Determine target user
+            if user_id:
+                # Public access - viewing specific seller's groups
+                try:
+                    from accounts.models import User
+                    target_user = User.objects.get(id=user_id)
+                except User.DoesNotExist:
+                    return Response(
+                        {"detail": f"Seller with ID {user_id} does not exist"},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+                is_owner = request.user.is_authenticated and request.user == target_user
             else:
-                products = group.products.filter(is_active=True)
+                # Authenticated access - viewing own groups
+                if not request.user.is_authenticated:
+                    return Response(
+                        {"detail": "Authentication required when user_id is not provided"},
+                        status=status.HTTP_401_UNAUTHORIZED
+                    )
+                target_user = request.user
+                is_owner = True
             
-            # Apply subscription-based ordering to products
-            from transactions.models import Subscription
-            from django.db.models import OuterRef, Subquery, Case, When, Value, IntegerField, Avg, Max, Count
-            from django.utils import timezone
+            print(f"DEBUG my_groups_with_products: Target user: {target_user}, Is owner: {is_owner}")
             
-            active_sub_qs = Subscription.objects.filter(
-                user=OuterRef('seller'),
-                status='ACTIVE',
-                end_date__gt=timezone.now()
-            ).order_by('-end_date')
+            # Get user's groups
+            queryset = ProductGroup.objects.filter(created_by=target_user).select_related('created_by')
             
-            products = products.annotate(
-                package_name=Subquery(active_sub_qs.values('package__name')[:1])
-            ).annotate(
-                seller_boost=Case(
-                    When(package_name='Platinum Subscription', then=Value(40)),
-                    When(package_name='Gold Subscription', then=Value(30)),
-                    When(package_name='Silver Subscription', then=Value(20)),
-                    When(package_name='Basic Subscription', then=Value(10)),
-                    default=Value(0),
-                    output_field=IntegerField(),
-                ),
-                avg_rating=Avg('reviews__rating'),
-                max_rating=Max('reviews__rating'),
-                review_count=Count('reviews')
-            ).order_by('-seller_boost', '-is_featured', '-created_at')
+            # Filter by status if provided
+            status_param = request.query_params.get('status')
+            if user_id and not status_param:
+                # Default to active for public access
+                status_param = 'active'
             
-            # Serialize products
-            products_serializer = ProductListSerializer(products, many=True)
+            if status_param == 'active':
+                queryset = queryset.filter(is_active=True)
+            elif status_param == 'inactive':
+                queryset = queryset.filter(is_active=False)
+            elif status_param == 'all':
+                # Show all groups (only for owners)
+                if not is_owner:
+                    queryset = queryset.filter(is_active=True)
             
-            # Build group data with nested products
-            group_data = {
-                'id': group.id,
-                'name': group.name,
-                'description': group.description,
-                'is_active': group.is_active,
-                'is_featured': group.is_featured,
-                'display_order': group.display_order,
-                'product_count': group.get_product_count(),
-                'approved_product_count': group.get_approved_product_count(),
-                'created_at': group.created_at,
-                'updated_at': group.updated_at,
-                'products': products_serializer.data
-            }
+            # Check if we should show only approved products
+            approved_only_param = request.query_params.get('approved_only')
+            if approved_only_param is not None:
+                approved_only = approved_only_param.lower() == 'true'
+            else:
+                # Smart defaults: true for public access, false for owners
+                approved_only = not is_owner
             
-            groups_data.append(group_data)
-            print(f"DEBUG my_groups_with_products: Group '{group.name}' has {len(products_serializer.data)} products")
+            # Get page size for products per group
+            try:
+                page_size = int(request.query_params.get('page_size', 20))
+                page_size = min(page_size, 50)  # Max 50 products per group
+            except (ValueError, TypeError):
+                page_size = 20
+            
+            print(f"DEBUG my_groups_with_products: Found {queryset.count()} groups")
+            
+            # Build response with groups and their products
+            groups_data = []
+            for group in queryset:
+                try:
+                    # Get products for this group
+                    if approved_only:
+                        products = group.get_approved_products()
+                    else:
+                        products = group.products.filter(is_active=True)
+                    
+                    # Apply subscription-based ordering to products
+                    try:
+                        from transactions.models import Subscription
+                        from django.db.models import OuterRef, Subquery, Case, When, Value, IntegerField, Avg, Max, Count
+                        from django.utils import timezone
+                        
+                        active_sub_qs = Subscription.objects.filter(
+                            user=OuterRef('seller'),
+                            status='ACTIVE',
+                            end_date__gt=timezone.now()
+                        ).order_by('-end_date')
+                        
+                        products = products.annotate(
+                            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+                        ).annotate(
+                            seller_boost=Case(
+                                When(package_name='Platinum Subscription', then=Value(40)),
+                                When(package_name='Gold Subscription', then=Value(30)),
+                                When(package_name='Silver Subscription', then=Value(20)),
+                                When(package_name='Basic Subscription', then=Value(10)),
+                                default=Value(0),
+                                output_field=IntegerField(),
+                            ),
+                            avg_rating=Avg('reviews__rating'),
+                            max_rating=Max('reviews__rating'),
+                            review_count=Count('reviews')
+                        ).order_by('-seller_boost', '-is_featured', '-created_at')
+                    except Exception as e:
+                        print(f"DEBUG: Error in subscription ordering: {e}")
+                        # Fallback to simple ordering
+                        products = products.order_by('-is_featured', '-created_at')
+                    
+                    # Limit products per group for performance (after annotations)
+                    products = products[:page_size]
+                    
+                    # Serialize products
+                    try:
+                        products_serializer = ProductListSerializer(products, many=True)
+                        serialized_products = products_serializer.data
+                    except Exception as e:
+                        print(f"DEBUG: Error serializing products: {e}")
+                        serialized_products = []
+                    
+                    # Only include groups that have products (for public access)
+                    if not is_owner and len(serialized_products) == 0:
+                        continue
+                
+                    # Build group data with nested products
+                    try:
+                        group_data = {
+                            'id': group.id,
+                            'name': group.name,
+                            'description': group.description,
+                            'is_active': group.is_active,
+                            'is_featured': group.is_featured,
+                            'display_order': group.display_order,
+                            'product_count': group.get_product_count(),
+                            'approved_product_count': group.get_approved_product_count(),
+                            'created_at': group.created_at,
+                            'updated_at': group.updated_at,
+                            'products': serialized_products
+                        }
+                        
+                        groups_data.append(group_data)
+                        print(f"DEBUG my_groups_with_products: Group '{group.name}' has {len(serialized_products)} products")
+                    except Exception as e:
+                        print(f"DEBUG: Error building group data for group {group.id}: {e}")
+                        continue
+                        
+                except Exception as e:
+                    print(f"DEBUG: Error processing group {group.id}: {e}")
+                    continue
+            
+            # Sort groups by display_order, then by created_at
+            groups_data.sort(key=lambda x: (x['display_order'], x['created_at']))
         
-        # Sort groups by display_order, then by created_at
-        groups_data.sort(key=lambda x: (x['display_order'], x['created_at']))
-        
-        return Response({
-            'count': len(groups_data),
-            'results': groups_data
-        })
+            return Response({
+                'count': len(groups_data),
+                'results': groups_data,
+                'seller_info': {
+                    'id': target_user.id,
+                    'company_name': target_user.company_name,
+                    'atlas_id': target_user.atlas_id
+                } if user_id else None
+            })
+        except Exception as e:
+            print(f"DEBUG: Unexpected error in my_groups_with_products: {e}")
+            import traceback
+            traceback.print_exc()
+            return Response({
+                'error': 'An unexpected error occurred while fetching product groups',
+                'detail': str(e),
+                'count': 0,
+                'results': []
+            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     
     @action(detail=False, methods=['GET'])
     def seller_groups(self, request):
