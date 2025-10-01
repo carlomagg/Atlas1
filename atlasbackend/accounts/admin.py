@@ -344,7 +344,7 @@ class BusinessVerificationAdmin(admin.ModelAdmin):
 
     fieldsets = (
         ('Business Information', {
-            'fields': ('user', 'company_legal_name', 'industry', 'company_registration_number', 'incorporation_type')
+            'fields': ('user', 'company_legal_name', 'industry', 'custom_industry', 'company_registration_number', 'incorporation_type')
         }),
         ('Address Information', {
             'fields': ('company_address', 'state', 'local_government', 'city')

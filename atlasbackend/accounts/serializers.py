@@ -824,6 +824,7 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
     ], error_messages={
         'invalid_choice': 'Invalid industry. Allowed: Electronics and Gadget | Home & Living | Fashion Apparel | Computer Product | Construction & Decoration | Lights & Lightening | Arts & Crafts | Jewelry & Accessories | Others.'
     })
+    custom_industry = serializers.CharField(required=False, allow_blank=True, max_length=255, help_text='Specify your industry when "Others" is selected')
     # Explicit choices for incorporation_type to surface clearer errors
     incorporation_type = serializers.ChoiceField(choices=[
         ('SOLE_PROPRIETORSHIP', 'Sole Proprietorship'),
@@ -858,7 +859,7 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
         model = BusinessVerification
         fields = [
             # Business Details
-            'company_legal_name', 'industry',
+            'company_legal_name', 'industry', 'custom_industry',
             # Business Address
             'company_address', 'state', 'local_government', 'city',
             # Organization Details
@@ -900,6 +901,14 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
     
     def validate(self, data):
         errors = {}
+        
+        # Validate custom industry when "Others" is selected
+        if data.get('industry') == 'Others':
+            custom_industry = data.get('custom_industry', '').strip()
+            if not custom_industry:
+                errors['custom_industry'] = 'Please specify your industry when "Others" is selected'
+            elif len(custom_industry) < 2:
+                errors['custom_industry'] = 'Custom industry must be at least 2 characters long'
         
         # Validate certificate of incorporation
         if not (data.get('certificate_of_incorporation') or data.get('certificate_of_incorporation_url')):

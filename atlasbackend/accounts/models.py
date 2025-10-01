@@ -280,6 +280,7 @@ class BusinessVerification(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='business_verifications')
     company_legal_name = models.CharField(max_length=255)
     industry = models.CharField(max_length=100, choices=INDUSTRY_CHOICES)
+    custom_industry = models.CharField(max_length=255, null=True, blank=True, help_text='Custom industry specification when "Others" is selected')
     
     # Business Address
     company_address = models.CharField(max_length=255)
