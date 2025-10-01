@@ -16,7 +16,7 @@ ATLAS ADMIN PORTAL API DOCUMENTATION
 
 Base URL: http://localhost:8000/api/admin/
 
-This document describes the API endpoints available in the Admin Portal, 
+This documents describes the API endpoints available in the Admin Portal, 
 which provides role-based access control for administrators.
 
 AUTHENTICATION
