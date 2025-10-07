@@ -281,14 +281,25 @@ class StatementSerializer(serializers.ModelSerializer):
 
 
 class SubscriptionPackageSerializer(serializers.ModelSerializer):
+    business_type_display = serializers.CharField(source='get_business_type_display', read_only=True)
+    tier_display = serializers.CharField(source='get_tier_display', read_only=True)
+    formatted_price = serializers.SerializerMethodField()
     duration_days = serializers.IntegerField(
         min_value=1,
-        help_text="Duration of subscription in days (e.g., 30 for monthly, 365 for yearly)"
+        help_text="Duration of subscription in days (365 for yearly)"
     )
 
     class Meta:
         model = SubscriptionPackage
-        fields = ['id', 'name', 'description', 'price', 'features', 'duration_days', 'is_active']
+        fields = [
+            'id', 'name', 'description', 'business_type', 'business_type_display',
+            'tier', 'tier_display', 'price', 'formatted_price', 'features', 
+            'duration_days', 'is_active', 'created_at', 'updated_at'
+        ]
+
+    def get_formatted_price(self, obj):
+        """Return formatted price with currency"""
+        return f"₦{obj.price:,.2f}/year"
 
     def validate_duration_days(self, value):
         if value <= 0:

@@ -281,6 +281,8 @@ class Product(models.Model):
                     return 'silver'
                 elif 'gold' in package_name:
                     return 'gold'
+                elif 'diamond' in package_name:
+                    return 'diamond'
                 elif 'platinum' in package_name:
                     return 'platinum'
             return None
@@ -316,6 +318,8 @@ class Product(models.Model):
                     return 'boosted_silver'
                 elif 'gold' in package_name:
                     return 'boosted_gold'
+                elif 'diamond' in package_name:
+                    return 'boosted_diamond'
                 elif 'platinum' in package_name:
                     return 'boosted_platinum'
             return None

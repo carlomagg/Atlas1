@@ -36,17 +36,17 @@ class SubscriptionPackageAdminForm(forms.ModelForm):
     max_listings = forms.IntegerField(
         label='Maximum Listings',
         initial=50,
-        help_text='Number of products/services user can list'
+        help_text='Number of products/services user can list (use 999999 for unlimited)'
     )
     featured_listings = forms.IntegerField(
         label='Featured Listings',
         initial=2,
-        help_text='Number of featured listings allowed'
+        help_text='Number of featured listings allowed (use 999999 for unlimited)'
     )
     storage_gb = forms.IntegerField(
         label='Storage (GB)',
         initial=1,
-        help_text='Storage space in gigabytes'
+        help_text='Storage space in gigabytes (use 999999 for unlimited)'
     )
     support_level = forms.ChoiceField(
         label='Support Level',
@@ -110,7 +110,7 @@ class SubscriptionPackageAdminForm(forms.ModelForm):
     
     class Meta:
         model = SubscriptionPackage
-        fields = ['name', 'description', 'price', 'duration_days', 'is_active', 'paystack_plan_code']
+        fields = ['name', 'description', 'business_type', 'tier', 'price', 'duration_days', 'is_active', 'paystack_plan_code']
         widgets = {
             'description': forms.Textarea(attrs={'rows': 3}),
             'price': forms.NumberInput(attrs={'step': '0.01'}),
@@ -123,13 +123,25 @@ class SubscriptionPackageAdminForm(forms.ModelForm):
         if self.instance and self.instance.pk and self.instance.features:
             features = self.instance.features
             
+            # Helper function to safely convert to int, handling 'unlimited' case
+            def safe_int_convert(value, default):
+                if isinstance(value, str) and value.lower() == 'unlimited':
+                    return 999999  # Use a large number to represent unlimited
+                try:
+                    return int(value)
+                except (ValueError, TypeError):
+                    return default
+            
             # Map JSON features to form fields
             if 'max_listings' in features:
-                self.fields['max_listings'].initial = int(features['max_listings'].get('value', 50))
+                value = features['max_listings'].get('value', 50)
+                self.fields['max_listings'].initial = safe_int_convert(value, 50)
             if 'featured_listings' in features:
-                self.fields['featured_listings'].initial = int(features['featured_listings'].get('value', 2))
+                value = features['featured_listings'].get('value', 2)
+                self.fields['featured_listings'].initial = safe_int_convert(value, 2)
             if 'storage_gb' in features:
-                self.fields['storage_gb'].initial = int(features['storage_gb'].get('value', 1))
+                value = features['storage_gb'].get('value', 1)
+                self.fields['storage_gb'].initial = safe_int_convert(value, 1)
             if 'support_level' in features:
                 self.fields['support_level'].initial = features['support_level'].get('value', 'email')
             
@@ -147,19 +159,25 @@ class SubscriptionPackageAdminForm(forms.ModelForm):
     def save(self, commit=True):
         instance = super().save(commit=False)
         
+        # Helper function to convert large numbers back to 'unlimited'
+        def int_to_display_value(value):
+            if value >= 999999:
+                return 'unlimited'
+            return str(value)
+        
         # Convert form fields back to JSON format for backward compatibility
         features = {
             'max_listings': {
                 'description': 'Maximum number of listings allowed',
-                'value': str(self.cleaned_data['max_listings'])
+                'value': int_to_display_value(self.cleaned_data['max_listings'])
             },
             'featured_listings': {
                 'description': 'Number of featured listings',
-                'value': str(self.cleaned_data['featured_listings'])
+                'value': int_to_display_value(self.cleaned_data['featured_listings'])
             },
             'storage_gb': {
                 'description': 'Storage space in GB',
-                'value': str(self.cleaned_data['storage_gb'])
+                'value': int_to_display_value(self.cleaned_data['storage_gb'])
             },
             'support_level': {
                 'description': 'Level of customer support',
@@ -244,8 +262,16 @@ class DailyBoosterPackageAdminForm(forms.ModelForm):
         if self.instance and self.instance.pk and self.instance.features:
             features = self.instance.features
             
+            # Helper function to safely convert to int
+            def safe_int_convert(value, default):
+                try:
+                    return int(value)
+                except (ValueError, TypeError):
+                    return default
+            
             if 'boost_priority' in features:
-                self.fields['boost_priority'].initial = int(features['boost_priority'].get('value', 1))
+                value = features['boost_priority'].get('value', 1)
+                self.fields['boost_priority'].initial = safe_int_convert(value, 1)
             
             # Boolean features
             self.fields['featured_badge'].initial = features.get('featured_badge', {}).get('value') == 'true'

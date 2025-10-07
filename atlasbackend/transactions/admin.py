@@ -157,13 +157,13 @@ class InvoiceDocumentAdmin(admin.ModelAdmin):
 @admin.register(SubscriptionPackage)
 class SubscriptionPackageAdmin(admin.ModelAdmin):
     form = SubscriptionPackageAdminForm
-    list_display = ['name', 'price', 'duration_days', 'feature_count', 'is_active', 'created_at']
-    list_filter = ['is_active', 'duration_days']
-    search_fields = ['name', 'description']
+    list_display = ['name', 'business_type', 'tier', 'formatted_price', 'duration_days', 'feature_count', 'is_active', 'created_at']
+    list_filter = ['business_type', 'tier', 'is_active', 'duration_days']
+    search_fields = ['name', 'description', 'business_type', 'tier']
     
     fieldsets = (
         ('Package Information', {
-            'fields': ('name', 'description', 'price', 'duration_days', 'is_active')
+            'fields': ('name', 'description', 'business_type', 'tier', 'price', 'duration_days', 'is_active')
         }),
         ('Paystack Integration', {
             'fields': ('paystack_plan_code',),
@@ -282,6 +282,11 @@ class SubscriptionPackageAdmin(admin.ModelAdmin):
         }
         return render(request, 'admin/transactions/subscriptionpackage/change_form.html', context)
 
+    def formatted_price(self, obj):
+        """Display formatted price with currency"""
+        return f"₦{obj.price:,.2f}/year"
+    formatted_price.short_description = 'Price'
+    
     def feature_count(self, obj):
         """Display number of features in the package"""
         return len(obj.features) if obj.features else 0

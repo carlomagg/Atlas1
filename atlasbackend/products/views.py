@@ -329,18 +329,18 @@ class ProductListView(generics.ListAPIView):
             end_date__gt=timezone.now()
         ).order_by('-end_date')
 
-        # Annotate seller's package name
+        # Annotate seller's package tier
         qs = base_qs.annotate(
-            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+            package_tier=Subquery(active_sub_qs.values('package__tier')[:1])
         )
 
-        # Map package name to boost priority and add rating annotations
+        # Map package tier to boost priority and add rating annotations
         qs = qs.annotate(
             seller_boost=Case(
-                When(package_name='Platinum Subscription', then=Value(40)),
-                When(package_name='Gold Subscription', then=Value(30)),
-                When(package_name='Silver Subscription', then=Value(20)),
-                When(package_name='Basic Subscription', then=Value(10)),
+                When(package_tier='PLATINUM', then=Value(40)),
+                When(package_tier='DIAMOND', then=Value(35)),
+                When(package_tier='GOLD', then=Value(30)),
+                When(package_tier='BASIC', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             ),
@@ -405,13 +405,13 @@ class GlobalProductSearchView(generics.ListAPIView):
         ).order_by('-end_date')
 
         qs = base_qs.annotate(
-            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+            package_tier=Subquery(active_sub_qs.values('package__tier')[:1])
         ).annotate(
             seller_boost=Case(
-                When(package_name='Platinum Subscription', then=Value(40)),
-                When(package_name='Gold Subscription', then=Value(30)),
-                When(package_name='Silver Subscription', then=Value(20)),
-                When(package_name='Basic Subscription', then=Value(10)),
+                When(package_tier='PLATINUM', then=Value(40)),
+                When(package_tier='DIAMOND', then=Value(35)),
+                When(package_tier='GOLD', then=Value(30)),
+                When(package_tier='BASIC', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             ),
@@ -493,13 +493,13 @@ class SearchResultsView(generics.ListAPIView):
         ).order_by('-end_date')
 
         qs = base_qs.annotate(
-            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+            package_tier=Subquery(active_sub_qs.values('package__tier')[:1])
         ).annotate(
             seller_boost=Case(
-                When(package_name='Platinum Subscription', then=Value(40)),
-                When(package_name='Gold Subscription', then=Value(30)),
-                When(package_name='Silver Subscription', then=Value(20)),
-                When(package_name='Basic Subscription', then=Value(10)),
+                When(package_tier='PLATINUM', then=Value(40)),
+                When(package_tier='DIAMOND', then=Value(35)),
+                When(package_tier='GOLD', then=Value(30)),
+                When(package_tier='BASIC', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             ),
@@ -642,13 +642,13 @@ class CategoryProductListView(generics.ListAPIView):
         ).order_by('-end_date')
 
         qs = base_qs.annotate(
-            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+            package_tier=Subquery(active_sub_qs.values('package__tier')[:1])
         ).annotate(
             seller_boost=Case(
-                When(package_name='Platinum Subscription', then=Value(40)),
-                When(package_name='Gold Subscription', then=Value(30)),
-                When(package_name='Silver Subscription', then=Value(20)),
-                When(package_name='Basic Subscription', then=Value(10)),
+                When(package_tier='PLATINUM', then=Value(40)),
+                When(package_tier='DIAMOND', then=Value(35)),
+                When(package_tier='GOLD', then=Value(30)),
+                When(package_tier='BASIC', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             ),
@@ -871,13 +871,13 @@ class ProductViewSet(viewsets.ModelViewSet):
 
         # Annotate seller's package name and boost
         qs = base_qs.annotate(
-            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+            package_tier=Subquery(active_sub_qs.values('package__tier')[:1])
         ).annotate(
             seller_boost=Case(
-                When(package_name='Platinum Subscription', then=Value(40)),
-                When(package_name='Gold Subscription', then=Value(30)),
-                When(package_name='Silver Subscription', then=Value(20)),
-                When(package_name='Basic Subscription', then=Value(10)),
+                When(package_tier='PLATINUM', then=Value(40)),
+                When(package_tier='DIAMOND', then=Value(35)),
+                When(package_tier='GOLD', then=Value(30)),
+                When(package_tier='BASIC', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             ),
@@ -1472,13 +1472,13 @@ class ProductViewSet(viewsets.ModelViewSet):
 
         # Annotate: package name, seller_boost, same_seller flag
         qs = base_qs.annotate(
-            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+            package_tier=Subquery(active_sub_qs.values('package__tier')[:1])
         ).annotate(
             seller_boost=Case(
-                When(package_name='Platinum Subscription', then=Value(40)),
-                When(package_name='Gold Subscription', then=Value(30)),
-                When(package_name='Silver Subscription', then=Value(20)),
-                When(package_name='Basic Subscription', then=Value(10)),
+                When(package_tier='PLATINUM', then=Value(40)),
+                When(package_tier='DIAMOND', then=Value(35)),
+                When(package_tier='GOLD', then=Value(30)),
+                When(package_tier='BASIC', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             ),
@@ -3107,13 +3107,13 @@ class ProductGroupViewSet(viewsets.ModelViewSet):
                         ).order_by('-end_date')
                         
                         products = products.annotate(
-                            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+                            package_tier=Subquery(active_sub_qs.values('package__tier')[:1])
                         ).annotate(
                             seller_boost=Case(
-                                When(package_name='Platinum Subscription', then=Value(40)),
-                                When(package_name='Gold Subscription', then=Value(30)),
-                                When(package_name='Silver Subscription', then=Value(20)),
-                                When(package_name='Basic Subscription', then=Value(10)),
+                                When(package_tier='PLATINUM', then=Value(40)),
+                                When(package_tier='DIAMOND', then=Value(35)),
+                                When(package_tier='GOLD', then=Value(30)),
+                                When(package_tier='BASIC', then=Value(10)),
                                 default=Value(0),
                                 output_field=IntegerField(),
                             ),
@@ -3298,13 +3298,13 @@ class ProductGroupViewSet(viewsets.ModelViewSet):
         ).order_by('-end_date')
         
         products = products.annotate(
-            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+            package_tier=Subquery(active_sub_qs.values('package__tier')[:1])
         ).annotate(
             seller_boost=Case(
-                When(package_name='Platinum Subscription', then=Value(40)),
-                When(package_name='Gold Subscription', then=Value(30)),
-                When(package_name='Silver Subscription', then=Value(20)),
-                When(package_name='Basic Subscription', then=Value(10)),
+                When(package_tier='PLATINUM', then=Value(40)),
+                When(package_tier='DIAMOND', then=Value(35)),
+                When(package_tier='GOLD', then=Value(30)),
+                When(package_tier='BASIC', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             ),
@@ -3592,13 +3592,13 @@ class ProductGroupViewSet(viewsets.ModelViewSet):
         ).order_by('-end_date')
         
         products = products.annotate(
-            package_name=Subquery(active_sub_qs.values('package__name')[:1])
+            package_tier=Subquery(active_sub_qs.values('package__tier')[:1])
         ).annotate(
             seller_boost=Case(
-                When(package_name='Platinum Subscription', then=Value(40)),
-                When(package_name='Gold Subscription', then=Value(30)),
-                When(package_name='Silver Subscription', then=Value(20)),
-                When(package_name='Basic Subscription', then=Value(10)),
+                When(package_tier='PLATINUM', then=Value(40)),
+                When(package_tier='DIAMOND', then=Value(35)),
+                When(package_tier='GOLD', then=Value(30)),
+                When(package_tier='BASIC', then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             ),

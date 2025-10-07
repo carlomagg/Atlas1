@@ -201,18 +201,34 @@ class Statement(models.Model):
 
 
 class SubscriptionPackage(models.Model):
+    BUSINESS_TYPE_CHOICES = [
+        ('MANUFACTURER', 'Manufacturer'),
+        ('SERVICE_PROVIDER', 'Service Provider'),
+        ('RETAILER', 'Retailer'),
+        ('DISTRIBUTOR', 'Distributor'),
+    ]
+    
+    TIER_CHOICES = [
+        ('BASIC', 'Basic'),
+        ('GOLD', 'Gold'),
+        ('DIAMOND', 'Diamond'),
+        ('PLATINUM', 'Platinum'),
+    ]
+    
     name = models.CharField(max_length=100)
     description = models.TextField()
     price = models.DecimalField(max_digits=10, decimal_places=2)
+    business_type = models.CharField(max_length=20, choices=BUSINESS_TYPE_CHOICES, help_text="Target business type for this package")
+    tier = models.CharField(max_length=20, choices=TIER_CHOICES, help_text="Package tier level")
     features = models.JSONField(default=dict)
     is_active = models.BooleanField(default=True)
-    duration_days = models.IntegerField(default=30, help_text="Duration of subscription in days")
+    duration_days = models.IntegerField(default=365, help_text="Duration of subscription in days (yearly = 365)")
     paystack_plan_code = models.CharField(max_length=100, blank=True, null=True, help_text="Paystack plan code for subscriptions")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
-        return f"{self.name} - ₦{self.price}"
+        return f"{self.get_business_type_display()} - {self.get_tier_display()} - ₦{self.price}/year"
 
     def has_feature(self, feature_key):
         """Check if package has a specific feature"""
@@ -225,7 +241,8 @@ class SubscriptionPackage(models.Model):
         return None
 
     class Meta:
-        ordering = ['price']
+        ordering = ['business_type', 'price']
+        unique_together = ['business_type', 'tier']  # Each business type can only have one package per tier
 
 
 class Subscription(models.Model):

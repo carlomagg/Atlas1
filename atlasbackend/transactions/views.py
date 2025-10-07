@@ -826,9 +826,159 @@ class StatementViewSet(viewsets.ModelViewSet):
 
 
 class SubscriptionPackageViewSet(viewsets.ReadOnlyModelViewSet):
-    queryset = SubscriptionPackage.objects.filter(is_active=True)
     serializer_class = SubscriptionPackageSerializer
     permission_classes = [IsAuthenticated]
+    
+    def get_queryset(self):
+        """Filter packages by business type and/or tier if provided"""
+        queryset = SubscriptionPackage.objects.filter(is_active=True)
+        business_type = self.request.query_params.get('business_type', None)
+        tier = self.request.query_params.get('tier', None)
+        
+        if business_type:
+            # Validate business_type is valid
+            valid_business_types = [choice[0] for choice in SubscriptionPackage.BUSINESS_TYPE_CHOICES]
+            if business_type.upper() in valid_business_types:
+                queryset = queryset.filter(business_type=business_type.upper())
+        
+        if tier:
+            # Validate tier is valid
+            valid_tiers = [choice[0] for choice in SubscriptionPackage.TIER_CHOICES]
+            if tier.upper() in valid_tiers:
+                queryset = queryset.filter(tier=tier.upper())
+        
+        return queryset.order_by('business_type', 'price')
+    
+    def list(self, request, *args, **kwargs):
+        """Enhanced list view with business type grouping"""
+        business_type = request.query_params.get('business_type', None)
+        
+        if business_type:
+            # Return packages for specific business type
+            return super().list(request, *args, **kwargs)
+        else:
+            # Return all packages grouped by business type
+            all_packages = {}
+            for bt_code, bt_name in SubscriptionPackage.BUSINESS_TYPE_CHOICES:
+                packages = SubscriptionPackage.objects.filter(
+                    is_active=True, 
+                    business_type=bt_code
+                ).order_by('price')
+                all_packages[bt_code] = {
+                    'business_type': bt_code,
+                    'business_type_display': bt_name,
+                    'packages': SubscriptionPackageSerializer(packages, many=True).data
+                }
+            
+            return Response({
+                'status': 'success',
+                'message': 'Subscription packages retrieved successfully',
+                'data': {
+                    'business_types': all_packages,
+                    'available_business_types': [
+                        {'code': code, 'name': name} 
+                        for code, name in SubscriptionPackage.BUSINESS_TYPE_CHOICES
+                    ]
+                }
+            })
+    
+    @action(detail=False, methods=['get'], url_path='by-business-type')
+    def by_business_type(self, request):
+        """Get packages grouped by business type - frontend compatible endpoint"""
+        all_packages = {}
+        for bt_code, bt_name in SubscriptionPackage.BUSINESS_TYPE_CHOICES:
+            packages = SubscriptionPackage.objects.filter(
+                is_active=True, 
+                business_type=bt_code
+            ).order_by('price')
+            all_packages[bt_code] = {
+                'business_type': bt_code,
+                'business_type_display': bt_name,
+                'packages': SubscriptionPackageSerializer(packages, many=True).data
+            }
+        
+        return Response({
+            'status': 'success',
+            'message': 'Subscription packages retrieved successfully',
+            'data': {
+                'business_types': all_packages,
+                'available_business_types': [
+                    {'code': code, 'name': name} 
+                    for code, name in SubscriptionPackage.BUSINESS_TYPE_CHOICES
+                ]
+            }
+        })
+    
+    @action(detail=False, methods=['get'], url_path='by-tier')
+    def by_tier(self, request):
+        """Get packages grouped by tier - shows all business types for each tier"""
+        all_tiers = {}
+        for tier_code, tier_name in SubscriptionPackage.TIER_CHOICES:
+            packages = SubscriptionPackage.objects.filter(
+                is_active=True, 
+                tier=tier_code
+            ).order_by('business_type', 'price')
+            all_tiers[tier_code] = {
+                'tier': tier_code,
+                'tier_display': tier_name,
+                'packages': SubscriptionPackageSerializer(packages, many=True).data
+            }
+        
+        return Response({
+            'status': 'success',
+            'message': 'Subscription packages grouped by tier retrieved successfully',
+            'data': {
+                'tiers': all_tiers,
+                'available_tiers': [
+                    {'code': code, 'name': name} 
+                    for code, name in SubscriptionPackage.TIER_CHOICES
+                ]
+            }
+        })
+    
+    @action(detail=False, methods=['get'], url_path='tier/(?P<tier_name>[^/.]+)')
+    def packages_by_tier(self, request, tier_name=None):
+        """Get all packages for a specific tier across all business types"""
+        tier_code = tier_name.upper()
+        valid_tiers = [choice[0] for choice in SubscriptionPackage.TIER_CHOICES]
+        
+        if tier_code not in valid_tiers:
+            return Response({
+                'status': 'error',
+                'message': f'Invalid tier. Available tiers: {", ".join(valid_tiers)}'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        packages = SubscriptionPackage.objects.filter(
+            is_active=True, 
+            tier=tier_code
+        ).order_by('business_type', 'price')
+        
+        # Group by business type within the tier
+        packages_by_business = {}
+        for package in packages:
+            bt = package.business_type
+            if bt not in packages_by_business:
+                packages_by_business[bt] = {
+                    'business_type': bt,
+                    'business_type_display': package.get_business_type_display(),
+                    'packages': []
+                }
+            packages_by_business[bt]['packages'].append(
+                SubscriptionPackageSerializer(package).data
+            )
+        
+        tier_display = dict(SubscriptionPackage.TIER_CHOICES)[tier_code]
+        
+        return Response({
+            'status': 'success',
+            'message': f'{tier_display} tier packages retrieved successfully',
+            'data': {
+                'tier': tier_code,
+                'tier_display': tier_display,
+                'business_types': packages_by_business,
+                'total_packages': packages.count()
+            }
+        })
 
 
 class SubscriptionViewSet(viewsets.ModelViewSet):
@@ -872,6 +1022,78 @@ class SubscriptionViewSet(viewsets.ModelViewSet):
         subscription.renew()
         serializer = self.get_serializer(subscription)
         return Response(serializer.data)
+    
+    @action(detail=False, methods=['get'], url_path='feature-usage')
+    def feature_usage(self, request):
+        """Get user's current feature usage compared to subscription limits"""
+        subscription = Subscription.objects.filter(
+            user=request.user,
+            status='ACTIVE',
+            end_date__gt=timezone.now()
+        ).first()
+        
+        if not subscription:
+            return Response(
+                {'detail': 'No active subscription found.'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Get user's current usage
+        from products.models import Product
+        total_products = Product.objects.filter(created_by=request.user).count()
+        featured_products = Product.objects.filter(created_by=request.user, is_featured=True).count()
+        
+        # Get package limits
+        package = subscription.package
+        max_listings = int(package.get_feature_value('max_listings') or 0)
+        max_featured = int(package.get_feature_value('featured_listings') or 0)
+        storage_gb = int(package.get_feature_value('storage_gb') or 1)
+        
+        # Calculate usage percentages
+        listings_usage_percent = (total_products / max_listings * 100) if max_listings > 0 else 0
+        featured_usage_percent = (featured_products / max_featured * 100) if max_featured > 0 else 0
+        
+        return Response({
+            'status': 'success',
+            'data': {
+                'subscription': {
+                    'package_name': package.name,
+                    'tier': package.get_tier_display(),
+                    'business_type': package.get_business_type_display(),
+                    'expires_at': subscription.end_date,
+                    'days_remaining': subscription.days_remaining()
+                },
+                'usage': {
+                    'listings': {
+                        'current': total_products,
+                        'limit': max_listings,
+                        'percentage': round(listings_usage_percent, 1),
+                        'remaining': max(0, max_listings - total_products)
+                    },
+                    'featured_listings': {
+                        'current': featured_products,
+                        'limit': max_featured,
+                        'percentage': round(featured_usage_percent, 1),
+                        'remaining': max(0, max_featured - featured_products)
+                    },
+                    'storage': {
+                        'limit_gb': storage_gb,
+                        'current_gb': 0,  # TODO: Calculate actual storage usage
+                        'percentage': 0
+                    }
+                },
+                'features': {
+                    'api_access': package.has_feature('api_access'),
+                    'bulk_upload': package.has_feature('bulk_upload'),
+                    'custom_branding': package.has_feature('custom_branding'),
+                    'analytics_dashboard': package.has_feature('analytics_dashboard'),
+                    'white_label': package.has_feature('white_label'),
+                    'custom_domain': package.has_feature('custom_domain'),
+                    'priority_listing': package.has_feature('priority_listing'),
+                    'export_data': package.has_feature('export_data')
+                }
+            }
+        })
 
 
 class SubscriptionPricingView(TemplateView):
@@ -1262,17 +1484,38 @@ class PaymentViewSet(viewsets.GenericViewSet):
                 
                 package = SubscriptionPackage.objects.get(id=package_id, is_active=True)
                 
-                # Check if user already has an active subscription
+                # Validate business type compatibility with graceful error handling
+                if hasattr(request.user, 'business_type') and request.user.business_type:
+                    if package.business_type != request.user.business_type:
+                        user_business_display = request.user.get_business_type_display() if hasattr(request.user, 'get_business_type_display') else request.user.business_type.replace('_', ' ').title()
+                        package_business_display = package.get_business_type_display()
+                        
+                        return Response('Purchase failed. Please, select package for your business type.', status=200)
+                
+                # Check if user already has an active subscription - auto upgrade instead of restricting
                 existing_subscription = Subscription.objects.filter(
                     user=request.user,
                     status='ACTIVE'
                 ).first()
                 
+                upgrade_info = None
                 if existing_subscription:
-                    return Response({
-                        'status': 'error',
-                        'message': 'You already have an active subscription'
-                    }, status=status.HTTP_400_BAD_REQUEST)
+                    # Prepare upgrade information
+                    upgrade_info = {
+                        'is_upgrade': True,
+                        'previous_subscription': {
+                            'id': existing_subscription.id,
+                            'name': existing_subscription.package.name,
+                            'tier': existing_subscription.package.get_tier_display(),
+                            'price': f"₦{existing_subscription.package.price:,.2f}/year",
+                            'days_remaining': existing_subscription.days_remaining()
+                        },
+                        'new_subscription': {
+                            'name': package.name,
+                            'tier': package.get_tier_display(),
+                            'price': f"₦{package.price:,.2f}/year"
+                        }
+                    }
                 
                 if payment_method == 'wallet':
                     # Pay from wallet
@@ -1287,7 +1530,13 @@ class PaymentViewSet(viewsets.GenericViewSet):
                             )
                             
                             if success:
-                                # Create subscription
+                                # Handle existing subscription upgrade
+                                if existing_subscription:
+                                    # Disable the old subscription
+                                    existing_subscription.status = 'CANCELLED'
+                                    existing_subscription.save()
+                                
+                                # Create new subscription
                                 subscription = Subscription.objects.create(
                                     user=request.user,
                                     package=package,
@@ -1296,65 +1545,132 @@ class PaymentViewSet(viewsets.GenericViewSet):
                                 )
                                 subscription.activate_subscription()
                                 
+                                # Prepare response message
+                                message = 'Subscription upgraded successfully' if upgrade_info else 'Subscription purchased successfully'
+                                
+                                response_data = {
+                                    'subscription_id': subscription.id,
+                                    'payment_method': 'wallet',
+                                    'amount': str(package.price),
+                                    'package_name': package.name,
+                                    'tier': package.get_tier_display()
+                                }
+                                
+                                # Add upgrade information if applicable
+                                if upgrade_info:
+                                    response_data['upgrade_info'] = upgrade_info
+                                
                                 return Response({
                                     'status': 'success',
-                                    'message': 'Subscription purchased successfully',
-                                    'data': {
-                                        'subscription_id': subscription.id,
-                                        'payment_method': 'wallet',
-                                        'amount': str(package.price)
-                                    }
+                                    'message': message,
+                                    'data': response_data
                                 })
                         else:
                             return Response({
                                 'status': 'error',
-                                'message': 'Insufficient wallet balance'
+                                'error_code': 'INSUFFICIENT_WALLET_BALANCE',
+                                'message': 'Your wallet balance is insufficient for this subscription.',
+                                'suggestion': 'Please add funds to your wallet or choose Paystack payment option.',
+                                'data': {
+                                    'required_amount': float(package.price),
+                                    'current_balance': float(wallet.balance),
+                                    'shortfall': float(package.price - wallet.balance),
+                                    'package_name': package.name,
+                                    'formatted_required': f"₦{package.price:,.2f}",
+                                    'formatted_balance': f"₦{wallet.balance:,.2f}",
+                                    'formatted_shortfall': f"₦{package.price - wallet.balance:,.2f}",
+                                    'deposit_url': '/api/transactions/wallet/deposit/',
+                                    'paystack_option': 'You can also pay directly with Paystack'
+                                }
                             }, status=status.HTTP_400_BAD_REQUEST)
                             
                     except UserWallet.DoesNotExist:
                         return Response({
                             'status': 'error',
-                            'message': 'Wallet not found. Please deposit funds first.'
+                            'error_code': 'WALLET_NOT_FOUND',
+                            'message': 'Your wallet has not been set up yet.',
+                            'suggestion': 'Your wallet will be created automatically when you make your first deposit.',
+                            'data': {
+                                'package_name': package.name,
+                                'package_price': float(package.price),
+                                'formatted_price': f"₦{package.price:,.2f}",
+                                'deposit_url': '/api/transactions/wallet/deposit/',
+                                'paystack_option': 'You can pay directly with Paystack without setting up a wallet'
+                            }
                         }, status=status.HTTP_400_BAD_REQUEST)
                 
                 else:
                     # Pay via Paystack
                     paystack_api = PaystackAPI()
+                    
+                    # Include upgrade info in metadata for webhook processing
+                    metadata = {
+                        'transaction_type': 'subscription_purchase',
+                        'package_id': package.id,
+                        'user_id': request.user.id
+                    }
+                    
+                    # Add existing subscription info for upgrade handling
+                    if existing_subscription:
+                        metadata['existing_subscription_id'] = existing_subscription.id
+                        metadata['is_upgrade'] = True
+                    
                     paystack_transaction, response = paystack_api.initialize_transaction(
                         user=request.user,
                         amount=package.price,
                         transaction_type='subscription',
                         callback_url=callback_url,
-                        metadata={
-                            'transaction_type': 'subscription_purchase',
-                            'package_id': package.id,
-                            'user_id': request.user.id
-                        }
+                        metadata=metadata
                     )
+                    
+                    # Prepare response message
+                    message = 'Upgrade payment initialized successfully' if upgrade_info else 'Payment initialized successfully'
+                    
+                    response_data = {
+                        'reference': paystack_transaction.reference,
+                        'authorization_url': paystack_transaction.authorization_url,
+                        'access_code': paystack_transaction.access_code,
+                        'amount': str(package.price),
+                        'package_name': package.name,
+                        'tier': package.get_tier_display()
+                    }
+                    
+                    # Add upgrade information if applicable
+                    if upgrade_info:
+                        response_data['upgrade_info'] = upgrade_info
                     
                     return Response({
                         'status': 'success',
-                        'message': 'Payment initialized successfully',
-                        'data': {
-                            'reference': paystack_transaction.reference,
-                            'authorization_url': paystack_transaction.authorization_url,
-                            'access_code': paystack_transaction.access_code,
-                            'amount': str(package.price)
-                        }
+                        'message': message,
+                        'data': response_data
                     })
                     
             except SubscriptionPackage.DoesNotExist:
                 return Response({
                     'status': 'error',
-                    'message': 'Subscription package not found'
+                    'error_code': 'PACKAGE_NOT_FOUND',
+                    'message': 'The selected subscription package is no longer available.',
+                    'suggestion': 'Please select a different package from our current offerings.',
+                    'data': {
+                        'available_packages_url': '/api/transactions/packages/',
+                        'support_contact': 'support@atlas-wd.com'
+                    }
                 }, status=status.HTTP_404_NOT_FOUND)
             except Exception as e:
                 return Response({
                     'status': 'error',
-                    'message': str(e)
+                    'error_code': 'SUBSCRIPTION_PURCHASE_FAILED',
+                    'message': 'An unexpected error occurred while processing your subscription.',
+                    'suggestion': 'Please try again or contact support if the problem persists.',
+                    'data': {
+                        'error_details': str(e),
+                        'support_contact': 'support@atlas-wd.com',
+                        'retry_suggestion': 'You can try again with the same or different payment method'
+                    }
                 }, status=status.HTTP_400_BAD_REQUEST)
         
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        # Validation errors
+        return Response('Purchase failed. Please, select package for your business type.', status=200)
 
 
 class DashboardView(APIView):

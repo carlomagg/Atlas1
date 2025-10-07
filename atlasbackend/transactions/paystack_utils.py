@@ -348,15 +348,28 @@ class PaystackWebhookHandler:
                 print(f"ERROR: SubscriptionPackage not found for ID: {package_id}")
                 return False
             
-            # Check if user already has an active subscription
+            # Check if user already has an active subscription - handle upgrade
             existing_subscription = Subscription.objects.filter(
                 user=user,
                 status='ACTIVE'
             ).first()
             
-            if existing_subscription:
+            # Check if this is an upgrade (from metadata)
+            is_upgrade = metadata.get('is_upgrade', False)
+            existing_subscription_id = metadata.get('existing_subscription_id')
+            
+            if existing_subscription and is_upgrade:
+                print(f"Processing subscription upgrade for user {user.email}")
+                print(f"Upgrading from: {existing_subscription.package.name} to: {package.name}")
+                
+                # Disable the old subscription
+                existing_subscription.status = 'CANCELLED'
+                existing_subscription.save()
+                print(f"Cancelled existing subscription: {existing_subscription.id}")
+                
+            elif existing_subscription and not is_upgrade:
                 print(f"WARNING: User {user.email} already has active subscription: {existing_subscription.id}")
-                # You might want to handle this differently - extend, upgrade, etc.
+                print("This should not happen with the new upgrade logic")
                 return False
             
             # Create the subscription
@@ -372,7 +385,9 @@ class PaystackWebhookHandler:
             # Activate the subscription
             subscription.activate_subscription()
             
-            print(f"SUCCESS: Created and activated subscription {subscription.id} for {user.email}")
+            # Log success message
+            action = "upgraded" if is_upgrade else "created"
+            print(f"SUCCESS: {action.title()} and activated subscription {subscription.id} for {user.email}")
             
             # Create wallet transaction record for tracking (only if user has a wallet)
             try:
