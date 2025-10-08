@@ -99,6 +99,25 @@ class IsOwnerOrAdmin(IsAuthenticated):
         return False
 
 
+class IsBusinessVerified(IsAuthenticated):
+    """Permission to only allow business verified users to access certain actions"""
+    
+    def has_permission(self, request, view):
+        # First check if the user is authenticated
+        if not super().has_permission(request, view):
+            return False
+        
+        # Admin can do anything
+        if getattr(request.user, 'is_admin', False):
+            return True
+            
+        # Check if user's business is verified
+        if getattr(request.user, 'business_verification_status', 'UNVERIFIED') != 'VERIFIED':
+            return False
+            
+        return True
+
+
 class IsAdminUserForCreate(IsAuthenticated):
     """
     Allow GET requests to authenticated users, but only allow admin users to create
@@ -2476,10 +2495,48 @@ class ProductRequestViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
     
+    def create(self, request, *args, **kwargs):
+        """
+        Override create to check business verification before allowing product request creation
+        """
+        # Check if user's business is verified before allowing creation of product requests
+        if not getattr(request.user, 'is_admin', False):  # Skip check for admin users
+            if getattr(request.user, 'business_verification_status', 'UNVERIFIED') != 'VERIFIED':
+                return Response(
+                    {"detail": "Please verify your business to have access."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+        
+        return super().create(request, *args, **kwargs)
+    
+    # Removed business verification check from retrieve - users can view individual product requests
+    
+    def update(self, request, *args, **kwargs):
+        """
+        Override update to check business verification before allowing product request updates
+        """
+        # Check if user's business is verified before allowing updates
+        if not getattr(request.user, 'is_admin', False):  # Skip check for admin users
+            if getattr(request.user, 'business_verification_status', 'UNVERIFIED') != 'VERIFIED':
+                return Response(
+                    {"detail": "Please verify your business to have access."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+        
+        return super().update(request, *args, **kwargs)
+    
     def destroy(self, request, *args, **kwargs):
         """
         Delete a product request - only the owner can delete their own request
         """
+        # Check if user's business is verified before allowing deletion
+        if not getattr(request.user, 'is_admin', False):  # Skip check for admin users
+            if getattr(request.user, 'business_verification_status', 'UNVERIFIED') != 'VERIFIED':
+                return Response(
+                    {"detail": "Please verify your business to have access."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+        
         product_request = self.get_object()
         
         # Only creator can delete their request
@@ -2530,6 +2587,14 @@ class ProductRequestViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def close(self, request, pk=None):
+        # Check if user's business is verified before allowing access
+        if not getattr(request.user, 'is_admin', False):  # Skip check for admin users
+            if getattr(request.user, 'business_verification_status', 'UNVERIFIED') != 'VERIFIED':
+                return Response(
+                    {"detail": "Please verify your business to have access."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+        
         product_request = self.get_object()
         
         # Only creator can close their request
@@ -2688,6 +2753,14 @@ class ProductRequestViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def reply(self, request, pk=None):
         product_request = self.get_object()
+        
+        # Check if user's business is verified before allowing replies
+        if not getattr(request.user, 'is_admin', False):  # Skip check for admin users
+            if getattr(request.user, 'business_verification_status', 'UNVERIFIED') != 'VERIFIED':
+                return Response(
+                    {"detail": "Please verify your business to have access."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
         
         # Check if user can reply (membership gates)
         # If allow_all_members is True, anyone can reply regardless of membership.
