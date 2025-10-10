@@ -51,6 +51,7 @@ class ProductRequestReplyInline(admin.TabularInline):
     extra = 0
     readonly_fields = ['created_at']
     fields = ['sender', 'message', 'attachment', 'created_at']
+    ordering = ['created_at']  # Oldest first, newest at bottom
 
 @admin.register(CategoryGroup)
 class CategoryGroupAdmin(admin.ModelAdmin):

@@ -594,7 +594,7 @@ class ProductRequestReply(models.Model):
     read_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        ordering = ['created_at']
+        ordering = ['created_at']  # Oldest first, newest at bottom
         verbose_name_plural = 'Product request replies'
 
     def __str__(self):

@@ -1246,7 +1246,7 @@ class ProductRequestSerializer(serializers.ModelSerializer):
         # Others only see their own replies to this request
         else:
             qs = obj.replies.select_related('sender').filter(sender_id=user.id)
-        return ProductRequestReplySerializer(qs.order_by('created_at'), many=True, context={'request': request}).data
+        return ProductRequestReplySerializer(qs.order_by().order_by('created_at'), many=True, context={'request': request}).data  # Clear default ordering, then order oldest first, newest at bottom
 
     def validate(self, data):
         # Validate contact preferences
