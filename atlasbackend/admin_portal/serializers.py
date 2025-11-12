@@ -16,21 +16,15 @@ def generate_otp():
     return ''.join(random.choices(string.digits, k=4))
 
 class PermissionSerializer(serializers.ModelSerializer):
-    """Serializer for the Permission model."""
+    """
+    Serializer for the Permission model (read-only).
+    Permissions can only be created by developers via code/migrations.
+    """
     
     class Meta:
         model = Permission
-        fields = ['id', 'name', 'codename', 'description', 'category']
-        read_only_fields = ['created_at', 'updated_at']
-
-    def validate_codename(self, value):
-        """
-        Validate that codename follows a consistent pattern.
-        Format should be: app_name.action_resource (e.g., admin_portal.create_user)
-        """
-        if not '.' in value:
-            raise serializers.ValidationError("Codename must follow format: 'app_name.action_resource'")
-        return value
+        fields = ['id', 'name', 'codename', 'description', 'category', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'name', 'codename', 'description', 'category', 'created_at', 'updated_at']
 
 
 class PermissionListSerializer(serializers.ModelSerializer):
@@ -499,3 +493,86 @@ class QuickGuideStatsSerializer(serializers.Serializer):
     total_downloads = serializers.IntegerField()
     guides_by_type = serializers.DictField()
     recent_guides = QuickGuideListSerializer(many=True)
+
+
+class AdminRegistrationSerializer(serializers.Serializer):
+    """
+    Serializer for registering new admin users.
+    Super admins or admins with permission can create new admins with email and role assignment.
+    """
+    email = serializers.EmailField(required=True)
+    full_name = serializers.CharField(required=True, max_length=255)
+    role_ids = serializers.PrimaryKeyRelatedField(
+        queryset=Role.objects.all(),
+        many=True,
+        required=True,
+        help_text="List of role IDs to assign to the new admin"
+    )
+    
+    # Optional fields with defaults
+    title = serializers.ChoiceField(
+        choices=User.TITLE_CHOICES,
+        default='MR',
+        required=False
+    )
+    company_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    country = serializers.CharField(default='NG', required=False)
+    phone_number = serializers.CharField(required=False, allow_blank=True)
+    business_type = serializers.ChoiceField(
+        choices=User.BUSINESS_TYPES,
+        default='SERVICE_PROVIDER',
+        required=False
+    )
+    
+    def validate_email(self, value):
+        """Validate that email doesn't already exist"""
+        if User.objects.filter(email=value).exists():
+            raise serializers.ValidationError("A user with this email already exists.")
+        return value.lower()
+    
+    def validate_role_ids(self, value):
+        """Validate that at least one role is provided"""
+        if not value:
+            raise serializers.ValidationError("At least one role must be assigned to the admin.")
+        return value
+    
+    @transaction.atomic
+    def create(self, validated_data):
+        """Create new admin user with assigned roles"""
+        roles = validated_data.pop('role_ids')
+        email = validated_data.get('email')
+        
+        # Generate temporary password (12 characters)
+        temp_password = ''.join(random.choices(string.ascii_letters + string.digits + string.punctuation, k=12))
+        
+        # Generate unique Atlas ID
+        atlas_id = generate_unique_atlas_id(User)
+        
+        # Set username to email
+        validated_data['username'] = email
+        
+        # Create admin user
+        user = User.objects.create_user(
+            **validated_data,
+            password=temp_password,
+            atlas_id=atlas_id,
+            is_admin=True,
+            is_staff=True,
+            is_email_verified=True  # Admin accounts are pre-verified
+        )
+        
+        # Assign roles to the admin
+        assigned_by = self.context['request'].user
+        for role in roles:
+            UserRole.objects.create(
+                user=user,
+                role=role,
+                assigned_by=assigned_by,
+                is_active=True
+            )
+        
+        # Store temporary password for email sending
+        user.temp_password = temp_password
+        user.assigned_roles = roles
+        
+        return user

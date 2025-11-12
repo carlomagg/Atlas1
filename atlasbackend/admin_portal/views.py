@@ -26,7 +26,8 @@ from .serializers import (
     UserPermissionsSerializer, ContactAdminSerializer,
     ContactAdminResponseSerializer, QuickGuideSerializer,
     QuickGuideListSerializer, QuickGuidePublicSerializer,
-    QuickGuideCreateSerializer, QuickGuideStatsSerializer
+    QuickGuideCreateSerializer, QuickGuideStatsSerializer,
+    AdminRegistrationSerializer
 )
 from .permissions import IsAdmin, HasAdminPermission, HasSpecificPermission
 from accounts.models import PreRegistration, AgentApplication, BusinessVerification
@@ -37,12 +38,13 @@ from products.models import ProductRequest
 User = get_user_model()
 
 # Permission management views
-class PermissionViewSet(viewsets.ModelViewSet):
+class PermissionViewSet(viewsets.ReadOnlyModelViewSet):
     """
-    API endpoint for managing permissions
+    API endpoint for viewing permissions (read-only).
+    Permissions can only be created by developers via code/migrations.
     """
     queryset = Permission.objects.all()
-    serializer_class = PermissionSerializer
+    serializer_class = PermissionListSerializer
     permission_classes = [IsAuthenticated, IsAdminUser]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ['name', 'codename', 'description']
@@ -222,6 +224,116 @@ class AdminDeleteUserView(generics.DestroyAPIView):
             {"message": f"User {instance.email} deleted successfully"},
             status=status.HTTP_200_OK
         )
+
+
+class AdminRegistrationView(generics.CreateAPIView):
+    """
+    API endpoint for registering new admin users.
+    Super admins or admins with 'admin_portal.create_admin' permission can create new admins.
+    The new admin will receive an email with login details, temporary password, and login link.
+    """
+    serializer_class = AdminRegistrationSerializer
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        return context
+    
+    def create(self, request, *args, **kwargs):
+        # Check if user has permission to create admins
+        if not request.user.is_superuser:
+            # Check for specific permission
+            from .permissions import user_has_permission
+            if not user_has_permission(request.user, 'admin_portal.create_admin'):
+                return Response(
+                    {'error': 'You do not have permission to create admin users.'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+        
+        serializer = self.get_serializer(data=request.data)
+        if serializer.is_valid():
+            admin_user = serializer.save()
+            
+            # Send welcome email with login details
+            self.send_admin_welcome_email(admin_user, request.user)
+            
+            # Prepare response data
+            role_names = [role.name for role in admin_user.assigned_roles]
+            
+            return Response({
+                'message': f'Admin user {admin_user.email} created successfully. Welcome email sent with login details.',
+                'admin': {
+                    'id': admin_user.id,
+                    'email': admin_user.email,
+                    'full_name': admin_user.full_name,
+                    'atlas_id': admin_user.atlas_id,
+                    'roles': role_names,
+                    'is_admin': admin_user.is_admin,
+                    'is_staff': admin_user.is_staff,
+                    'created_at': admin_user.date_joined
+                }
+            }, status=status.HTTP_201_CREATED)
+        
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    
+    def send_admin_welcome_email(self, admin_user, created_by):
+        """
+        Send welcome email to the newly created admin with login details and link.
+        Similar to how agent user creation sends emails.
+        """
+        try:
+            # Get role names for the email
+            role_names = ', '.join([role.name for role in admin_user.assigned_roles])
+            
+            # Construct login URL automatically from FRONTEND_URL (same as referral links)
+            frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
+            login_url = f"{frontend_url}/admin/login"
+            
+            subject = 'Welcome to Atlas Admin Dashboard - Your Account Details'
+            message = f'''Hello {admin_user.full_name},
+
+Your admin account has been created by {created_by.full_name or created_by.email}.
+
+Login Details:
+--------------
+Email: {admin_user.email}
+Temporary Password: {admin_user.temp_password}
+Atlas ID: {admin_user.atlas_id}
+
+Assigned Role(s): {role_names}
+
+Login Link: {login_url}
+
+Please use this alternative admin login link for now: http://34.239.228.72:8000/admin/login/?next=/admin/
+
+IMPORTANT: 
+- Please login and change your password immediately.
+- Your temporary password is only shown once in this email.
+- Keep your login credentials secure.
+
+You can now access the admin dashboard with the permissions assigned to your role(s).
+
+If you have any questions or need assistance, please contact the super admin.
+
+Thank you,
+Atlas Admin Team
+'''
+            
+            from_email = settings.DEFAULT_FROM_EMAIL
+            recipient_list = [admin_user.email]
+            
+            send_mail(
+                subject=subject,
+                message=message,
+                from_email=from_email,
+                recipient_list=recipient_list,
+                fail_silently=False
+            )
+            
+        except Exception as e:
+            # Log the error but don't fail the registration
+            print(f"Error sending admin welcome email to {admin_user.email}: {str(e)}")
+            # You might want to log this to a proper logging system
 
 
 class UserPermissionsView(APIView):

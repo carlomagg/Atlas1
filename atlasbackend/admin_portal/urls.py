@@ -10,6 +10,7 @@ from .views import (
     UserToAdminView,
     UserCreateByAdminView,
     AdminDeleteUserView,
+    AdminRegistrationView,
     UserPermissionsView,
     # New non-admin views
     ReportListView,
@@ -52,6 +53,7 @@ urlpatterns = [
     # Admin user management endpoints
     path('admins/', AdminUserListView.as_view(), name='admin-list'),
     path('create-admin/', AdminUserCreateView.as_view(), name='create-admin'),
+    path('register-admin/', AdminRegistrationView.as_view(), name='register-admin'),
     path('promote-to-admin/', UserToAdminView.as_view(), name='promote-to-admin'),
     path('create-user/', UserCreateByAdminView.as_view(), name='create-user'),
     path('delete-user/<int:pk>/', AdminDeleteUserView.as_view(), name='delete-user'),

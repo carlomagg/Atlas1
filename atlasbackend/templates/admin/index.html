@@ -147,6 +147,74 @@ document.addEventListener('DOMContentLoaded', function() {
     <div class="mt-4 w-100">
         <h2>Admin Dashboard</h2>
         <p>Welcome to the Atlas admin dashboard. View real-time statistics and metrics from your database below.</p>
+        
+        <!-- Quick Admin Actions -->
+        <div style="margin: 30px 0; padding: 20px; background: #f8f9fa; border-radius: 8px; border: 1px solid #dee2e6;">
+            <h3 style="margin-top: 0; color: #333; font-size: 18px; font-weight: 600;">
+                <i class="fas fa-bolt" style="color: #ffc107; margin-right: 8px;"></i>
+                Quick Admin Actions
+            </h3>
+            <div style="display: flex; flex-wrap: wrap; gap: 15px; margin-top: 15px;">
+                <!-- Register New Admin -->
+                <a href="{% url 'admin:register_admin' %}" 
+                   style="display: inline-flex; align-items: center; padding: 12px 20px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; text-decoration: none; border-radius: 6px; font-weight: 500; transition: all 0.3s; box-shadow: 0 2px 8px rgba(102, 126, 234, 0.3);">
+                    <i class="fas fa-user-shield" style="margin-right: 8px; font-size: 16px;"></i>
+                    Register New Admin
+                </a>
+                
+                <!-- Add User -->
+                <a href="{% url 'admin:accounts_user_add' %}" 
+                   style="display: inline-flex; align-items: center; padding: 12px 20px; background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%); color: white; text-decoration: none; border-radius: 6px; font-weight: 500; transition: all 0.3s; box-shadow: 0 2px 8px rgba(245, 87, 108, 0.3);">
+                    <i class="fas fa-user-plus" style="margin-right: 8px; font-size: 16px;"></i>
+                    Add New User
+                </a>
+                
+                <!-- View All Users -->
+                <a href="{% url 'admin:accounts_user_changelist' %}" 
+                   style="display: inline-flex; align-items: center; padding: 12px 20px; background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%); color: white; text-decoration: none; border-radius: 6px; font-weight: 500; transition: all 0.3s; box-shadow: 0 2px 8px rgba(79, 172, 254, 0.3);">
+                    <i class="fas fa-users" style="margin-right: 8px; font-size: 16px;"></i>
+                    View All Users
+                </a>
+                
+                <!-- Manage Roles -->
+                <a href="{% url 'admin:admin_portal_role_changelist' %}" 
+                   style="display: inline-flex; align-items: center; padding: 12px 20px; background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%); color: white; text-decoration: none; border-radius: 6px; font-weight: 500; transition: all 0.3s; box-shadow: 0 2px 8px rgba(67, 233, 123, 0.3);">
+                    <i class="fas fa-user-tag" style="margin-right: 8px; font-size: 16px;"></i>
+                    Manage Roles
+                </a>
+                
+                <!-- Manage Permissions -->
+                <a href="{% url 'admin:admin_portal_permission_changelist' %}" 
+                   style="display: inline-flex; align-items: center; padding: 12px 20px; background: linear-gradient(135deg, #fa709a 0%, #fee140 100%); color: white; text-decoration: none; border-radius: 6px; font-weight: 500; transition: all 0.3s; box-shadow: 0 2px 8px rgba(250, 112, 154, 0.3);">
+                    <i class="fas fa-key" style="margin-right: 8px; font-size: 16px;"></i>
+                    Manage Permissions
+                </a>
+            </div>
+        </div>
     </div>
 </div>
-{% endblock %} 
+
+<style>
+    /* Hover effects for quick action buttons */
+    .container-boxed a[href*="register_admin"]:hover,
+    .container-boxed a[href*="user_add"]:hover,
+    .container-boxed a[href*="user_changelist"]:hover,
+    .container-boxed a[href*="role_changelist"]:hover,
+    .container-boxed a[href*="permission_changelist"]:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2) !important;
+    }
+    
+    /* Responsive design for quick actions */
+    @media (max-width: 768px) {
+        .container-boxed > div > div[style*="display: flex"] {
+            flex-direction: column;
+        }
+        
+        .container-boxed a {
+            width: 100%;
+            justify-content: center;
+        }
+    }
+</style>
+{% endblock %}

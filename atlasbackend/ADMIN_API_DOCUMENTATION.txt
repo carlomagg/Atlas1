@@ -431,7 +431,62 @@ Response:
 }
 
 
-3. Promote User to Admin
+3. Register Admin User (With Email Notification)
+-----------------------------------------------
+Endpoint: /register-admin/
+Method: POST
+Required Permission: admin_portal.create_admin (or superuser)
+Description: Register a new admin user with automatic email notification containing login details.
+             Similar to agent user creation, this endpoint sends an email with temporary password,
+             login link, and assigned role information.
+
+Payload:
+{
+    "email": "newadmin@example.com",
+    "full_name": "New Admin User",
+    "role_ids": [2, 3],  // Required, at least one role must be assigned
+    "title": "MR",  // Optional, defaults to "MR"
+    "company_name": "Atlas Company",  // Optional
+    "country": "NG",  // Optional, defaults to "NG"
+    "phone_number": "+2348012345678",  // Optional
+    "business_type": "SERVICE_PROVIDER"  // Optional, defaults to "SERVICE_PROVIDER"
+}
+
+Response:
+{
+    "message": "Admin user newadmin@example.com created successfully. Welcome email sent with login details.",
+    "admin": {
+        "id": 15,
+        "email": "newadmin@example.com",
+        "full_name": "New Admin User",
+        "atlas_id": "ATL12345XY",
+        "roles": ["Content Manager", "User Manager"],
+        "is_admin": true,
+        "is_staff": true,
+        "created_at": "2024-11-11T10:30:00Z"
+    }
+}
+
+Email Content:
+The new admin will receive an email containing:
+- Full name and welcome message
+- Email address for login
+- Temporary password (auto-generated, 12 characters)
+- Atlas ID
+- Assigned role(s)
+- Login link (automatically generated from FRONTEND_URL setting)
+- Instructions to change password after first login
+
+Notes:
+- Temporary password is auto-generated and only shown once in the email
+- Admin account is pre-verified (is_email_verified=True)
+- Admin is automatically marked as staff (is_staff=True)
+- At least one role must be assigned
+- Email must be unique (not already registered)
+- Super admins can always create admins; regular admins need 'admin_portal.create_admin' permission
+
+
+4. Promote User to Admin
 ----------------------
 Endpoint: /promote-to-admin/
 Method: POST
@@ -448,7 +503,7 @@ Response:
 }
 
 
-4. Create Regular User
+5. Create Regular User
 --------------------
 Endpoint: /create-user/
 Method: POST
@@ -477,7 +532,7 @@ Note: When a user is created by an admin, a welcome email is sent containing:
 - Atlas ID
 
 
-5. Delete User
+6. Delete User
 ------------
 Endpoint: /delete-user/{id}/
 Method: DELETE

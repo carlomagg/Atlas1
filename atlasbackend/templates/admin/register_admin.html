@@ -1,0 +1,220 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block title %}{{ title }} | {{ site_title|default:_('Django site admin') }}{% endblock %}
+
+{% block extrastyle %}
+{{ block.super }}
+<style>
+    .form-row {
+        margin-bottom: 20px;
+    }
+    .form-row label {
+        display: block;
+        font-weight: bold;
+        margin-bottom: 5px;
+    }
+    .helptext {
+        display: block;
+        font-size: 12px;
+        color: #666;
+        margin-top: 5px;
+    }
+    .errorlist {
+        color: #ba2121;
+        margin: 0 0 10px 0;
+        padding: 0;
+        list-style: none;
+    }
+    .errorlist li {
+        margin-bottom: 5px;
+    }
+    .submit-row {
+        padding: 12px 14px;
+        margin: 0 0 20px;
+        background: #f8f8f8;
+        border: 1px solid #eee;
+        border-radius: 4px;
+    }
+    .submit-row input[type="submit"] {
+        background: #417690;
+        color: white;
+        border: none;
+        padding: 10px 15px;
+        cursor: pointer;
+        border-radius: 4px;
+        font-size: 13px;
+    }
+    .submit-row input[type="submit"]:hover {
+        background: #205067;
+    }
+    .cancel-link {
+        margin-left: 10px;
+        color: #417690;
+        text-decoration: none;
+    }
+    .cancel-link:hover {
+        text-decoration: underline;
+    }
+    ul.checkbox-list {
+        list-style: none;
+        padding: 0;
+        margin: 10px 0;
+    }
+    ul.checkbox-list li {
+        margin: 5px 0;
+    }
+    ul.checkbox-list label {
+        font-weight: normal;
+        display: inline;
+        margin-left: 5px;
+    }
+</style>
+{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">Home</a>
+    &rsaquo; {{ title }}
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+    <p>Create a new admin user with assigned roles. The new admin will receive an email with their login credentials.</p>
+    
+    <form method="post" novalidate>
+        {% csrf_token %}
+        
+        {% if form.non_field_errors %}
+            <ul class="errorlist">
+                {% for error in form.non_field_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+        
+        <fieldset class="module aligned">
+            <h2>Required Information</h2>
+            
+            <div class="form-row">
+                {{ form.email.errors }}
+                <div>
+                    <label for="{{ form.email.id_for_label }}" class="required">Email:</label>
+                    {{ form.email }}
+                    {% if form.email.help_text %}
+                        <p class="helptext">{{ form.email.help_text }}</p>
+                    {% endif %}
+                </div>
+            </div>
+            
+            <div class="form-row">
+                {{ form.full_name.errors }}
+                <div>
+                    <label for="{{ form.full_name.id_for_label }}" class="required">Full Name:</label>
+                    {{ form.full_name }}
+                    {% if form.full_name.help_text %}
+                        <p class="helptext">{{ form.full_name.help_text }}</p>
+                    {% endif %}
+                </div>
+            </div>
+            
+            <div class="form-row">
+                {{ form.roles.errors }}
+                <div>
+                    <label for="{{ form.roles.id_for_label }}" class="required">Roles:</label>
+                    <ul class="checkbox-list">
+                        {% for checkbox in form.roles %}
+                            <li>{{ checkbox }}</li>
+                        {% endfor %}
+                    </ul>
+                    {% if form.roles.help_text %}
+                        <p class="helptext">{{ form.roles.help_text }}</p>
+                    {% endif %}
+                </div>
+            </div>
+        </fieldset>
+        
+        <fieldset class="module aligned">
+            <h2>Optional Information</h2>
+            
+            <div class="form-row">
+                {{ form.title.errors }}
+                <div>
+                    <label for="{{ form.title.id_for_label }}">Title:</label>
+                    {{ form.title }}
+                    {% if form.title.help_text %}
+                        <p class="helptext">{{ form.title.help_text }}</p>
+                    {% endif %}
+                </div>
+            </div>
+            
+            <div class="form-row">
+                {{ form.company_name.errors }}
+                <div>
+                    <label for="{{ form.company_name.id_for_label }}">Company Name:</label>
+                    {{ form.company_name }}
+                    {% if form.company_name.help_text %}
+                        <p class="helptext">{{ form.company_name.help_text }}</p>
+                    {% endif %}
+                </div>
+            </div>
+            
+            <div class="form-row">
+                {{ form.phone_number.errors }}
+                <div>
+                    <label for="{{ form.phone_number.id_for_label }}">Phone Number:</label>
+                    {{ form.phone_number }}
+                    {% if form.phone_number.help_text %}
+                        <p class="helptext">{{ form.phone_number.help_text }}</p>
+                    {% endif %}
+                </div>
+            </div>
+            
+            <div class="form-row">
+                {{ form.country.errors }}
+                <div>
+                    <label for="{{ form.country.id_for_label }}">Country Code:</label>
+                    {{ form.country }}
+                    {% if form.country.help_text %}
+                        <p class="helptext">{{ form.country.help_text }}</p>
+                    {% endif %}
+                </div>
+            </div>
+            
+            <div class="form-row">
+                {{ form.business_type.errors }}
+                <div>
+                    <label for="{{ form.business_type.id_for_label }}">Business Type:</label>
+                    {{ form.business_type }}
+                    {% if form.business_type.help_text %}
+                        <p class="helptext">{{ form.business_type.help_text }}</p>
+                    {% endif %}
+                </div>
+            </div>
+        </fieldset>
+        
+        <div class="submit-row">
+            <input type="submit" value="Create Admin User" />
+            <a href="{% url 'admin:index' %}" class="cancel-link">Cancel</a>
+        </div>
+    </form>
+    
+    <div style="margin-top: 30px; padding: 15px; background: #ffc; border: 1px solid #ee9; border-radius: 4px;">
+        <h3 style="margin-top: 0;">Important Notes:</h3>
+        <ul>
+            <li>A temporary password will be automatically generated</li>
+            <li>The new admin will receive an email with:
+                <ul>
+                    <li>Their login credentials (email and temporary password)</li>
+                    <li>Their Atlas ID</li>
+                    <li>Assigned role(s) and permissions</li>
+                    <li>Login link</li>
+                </ul>
+            </li>
+            <li>The admin will be prompted to change their password on first login</li>
+            <li>The admin account will be pre-verified and marked as staff</li>
+        </ul>
+    </div>
+</div>
+{% endblock %}

@@ -1,17 +1,32 @@
 from django.contrib import admin
 from .models import Permission, Role, UserRole, ContactAdmin, QuickGuide, RichTextImage
 from django.utils.html import format_html
-from django.urls import reverse
+from django.urls import reverse, path
 from django.utils import timezone
+from django.shortcuts import render, redirect
+from django.contrib import messages
+from django.contrib.auth import get_user_model
+from django import forms
+from django.core.mail import send_mail
+from django.conf import settings
+import random
+import string
+
+User = get_user_model()
 
 class PermissionAdmin(admin.ModelAdmin):
-    list_display = ('name', 'codename', 'category', 'created_at', 'updated_at')
+    """
+    Read-only admin interface for permissions.
+    Permissions should only be created by developers via code/migrations.
+    """
+    list_display = ('name', 'codename', 'category', 'description_short', 'created_at')
     list_filter = ('category', 'created_at')
     search_fields = ('name', 'codename', 'description')
-    readonly_fields = ('created_at', 'updated_at')
+    readonly_fields = ('name', 'codename', 'description', 'category', 'created_at', 'updated_at')
     fieldsets = (
-        (None, {
-            'fields': ('name', 'codename', 'description', 'category')
+        ('Permission Details', {
+            'fields': ('name', 'codename', 'description', 'category'),
+            'description': 'Permissions are read-only. They can only be created by developers via code/migrations.'
         }),
         ('Timestamps', {
             'fields': ('created_at', 'updated_at'),
@@ -19,6 +34,25 @@ class PermissionAdmin(admin.ModelAdmin):
         }),
     )
     ordering = ('category', 'name')
+    
+    def description_short(self, obj):
+        """Show shortened description"""
+        if obj.description:
+            return obj.description[:50] + '...' if len(obj.description) > 50 else obj.description
+        return '-'
+    description_short.short_description = "Description"
+    
+    def has_add_permission(self, request):
+        """Disable add permission - permissions should be created via code"""
+        return False
+    
+    def has_delete_permission(self, request, obj=None):
+        """Disable delete permission - permissions should be managed via code"""
+        return False
+    
+    def has_change_permission(self, request, obj=None):
+        """Disable change permission - permissions should be managed via code"""
+        return False
 
 class RoleAdmin(admin.ModelAdmin):
     list_display = ('name', 'is_system_role', 'permission_count', 'permission_list', 'created_at', 'updated_at')
@@ -335,3 +369,331 @@ admin.site.register(Role, RoleAdmin)
 admin.site.register(UserRole, UserRoleAdmin)
 admin.site.register(ContactAdmin, ContactAdminAdmin)
 admin.site.register(QuickGuide, QuickGuideAdmin)
+
+
+# Admin Registration Form
+class AdminRegistrationForm(forms.Form):
+    """Form for registering new admin users from Django admin"""
+    email = forms.EmailField(
+        required=True,
+        widget=forms.EmailInput(attrs={'class': 'vTextField', 'size': '40'})
+    )
+    full_name = forms.CharField(
+        max_length=255,
+        required=True,
+        widget=forms.TextInput(attrs={'class': 'vTextField', 'size': '40'})
+    )
+    roles = forms.ModelMultipleChoiceField(
+        queryset=Role.objects.all(),
+        required=True,
+        widget=forms.CheckboxSelectMultiple,
+        help_text="Select at least one role for the new admin"
+    )
+    title = forms.ChoiceField(
+        choices=User.TITLE_CHOICES,
+        initial='MR',
+        required=False,
+        widget=forms.Select(attrs={'class': 'vTextField'})
+    )
+    company_name = forms.CharField(
+        max_length=255,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'vTextField', 'size': '40'})
+    )
+    phone_number = forms.CharField(
+        max_length=20,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'vTextField', 'size': '40'})
+    )
+    country = forms.CharField(
+        max_length=2,
+        initial='NG',
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'vTextField', 'size': '5'})
+    )
+    business_type = forms.ChoiceField(
+        choices=User.BUSINESS_TYPES,
+        initial='SERVICE_PROVIDER',
+        required=False,
+        widget=forms.Select(attrs={'class': 'vTextField'})
+    )
+    
+    def clean_email(self):
+        email = self.cleaned_data.get('email')
+        if User.objects.filter(email=email).exists():
+            raise forms.ValidationError("A user with this email already exists.")
+        return email.lower()
+
+
+# Custom Admin Site Configuration
+class AdminPortalAdminSite(admin.AdminSite):
+    """Custom admin site with admin registration functionality"""
+    
+    def get_urls(self):
+        urls = super().get_urls()
+        custom_urls = [
+            path('register-admin/', self.admin_view(self.register_admin_view), name='register_admin'),
+        ]
+        return custom_urls + urls
+    
+    def register_admin_view(self, request):
+        """View for registering new admin users"""
+        if not request.user.is_authenticated or not (request.user.is_superuser or request.user.is_admin):
+            messages.error(request, "You don't have permission to access this page.")
+            return redirect('admin:index')
+        
+        if request.method == 'POST':
+            form = AdminRegistrationForm(request.POST)
+            if form.is_valid():
+                try:
+                    # Generate temporary password
+                    temp_password = ''.join(random.choices(
+                        string.ascii_letters + string.digits + string.punctuation, k=12
+                    ))
+                    
+                    # Generate unique Atlas ID
+                    from accounts.utils import generate_unique_atlas_id
+                    atlas_id = generate_unique_atlas_id(User)
+                    
+                    # Create admin user
+                    user = User.objects.create_user(
+                        email=form.cleaned_data['email'],
+                        username=form.cleaned_data['email'],
+                        password=temp_password,
+                        full_name=form.cleaned_data['full_name'],
+                        title=form.cleaned_data.get('title', 'MR'),
+                        company_name=form.cleaned_data.get('company_name', ''),
+                        phone_number=form.cleaned_data.get('phone_number', ''),
+                        country=form.cleaned_data.get('country', 'NG'),
+                        business_type=form.cleaned_data.get('business_type', 'SERVICE_PROVIDER'),
+                        atlas_id=atlas_id,
+                        is_admin=True,
+                        is_staff=True,
+                        is_email_verified=True
+                    )
+                    
+                    # Assign roles
+                    roles = form.cleaned_data['roles']
+                    for role in roles:
+                        UserRole.objects.create(
+                            user=user,
+                            role=role,
+                            assigned_by=request.user,
+                            is_active=True
+                        )
+                    
+                    # Send welcome email
+                    try:
+                        role_names = ', '.join([role.name for role in roles])
+                        # Use FRONTEND_URL automatically (same as referral links)
+                        frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
+                        login_url = f"{frontend_url}/admin/login"
+                        
+                        subject = 'Welcome to Atlas Admin Dashboard - Your Account Details'
+                        message = f'''Hello {user.full_name},
+
+Your admin account has been created by {request.user.full_name or request.user.email}.
+
+Login Details:
+--------------
+Email: {user.email}
+Temporary Password: {temp_password}
+Atlas ID: {atlas_id}
+
+Assigned Role(s): {role_names}
+
+Login Link: {login_url}
+
+Please use this alternative admin login link for now: http://34.239.228.72:8000/admin/login/?next=/admin/
+
+IMPORTANT: 
+- Please login and change your password immediately.
+- Your temporary password is only shown once in this email.
+- Keep your login credentials secure.
+
+You can now access the admin dashboard with the permissions assigned to your role(s).
+
+If you have any questions or need assistance, please contact the super admin.
+
+Thank you,
+Atlas Admin Team
+'''
+                        
+                        send_mail(
+                            subject=subject,
+                            message=message,
+                            from_email=settings.DEFAULT_FROM_EMAIL,
+                            recipient_list=[user.email],
+                            fail_silently=False
+                        )
+                        
+                        messages.success(
+                            request, 
+                            f'Admin user {user.email} created successfully! '
+                            f'Welcome email sent with login details.'
+                        )
+                    except Exception as e:
+                        messages.warning(
+                            request,
+                            f'Admin user {user.email} created successfully, '
+                            f'but email failed to send: {str(e)}'
+                        )
+                    
+                    return redirect('admin:index')
+                    
+                except Exception as e:
+                    messages.error(request, f'Error creating admin user: {str(e)}')
+        else:
+            form = AdminRegistrationForm()
+        
+        context = {
+            'form': form,
+            'title': 'Register New Admin User',
+            'site_title': admin.site.site_title,
+            'site_header': admin.site.site_header,
+            'has_permission': True,
+        }
+        
+        return render(request, 'admin/register_admin.html', context)
+
+
+# Override the default admin site
+# Note: This is commented out to avoid conflicts. Uncomment if you want to replace the default admin site
+# admin.site = AdminPortalAdminSite(name='admin')
+
+# Add custom URL to existing admin site
+from django.contrib.admin import site as admin_site
+
+def get_admin_urls(original_get_urls):
+    """Wrapper to add custom URLs to admin site"""
+    def get_urls():
+        urls = original_get_urls()
+        from django.urls import path
+        custom_urls = [
+            path('register-admin/', admin_site.admin_view(register_admin_view), name='register_admin'),
+        ]
+        return custom_urls + urls
+    return get_urls
+
+def register_admin_view(request):
+    """View for registering new admin users"""
+    if not request.user.is_authenticated or not (request.user.is_superuser or request.user.is_admin):
+        messages.error(request, "You don't have permission to access this page.")
+        return redirect('admin:index')
+    
+    if request.method == 'POST':
+        form = AdminRegistrationForm(request.POST)
+        if form.is_valid():
+            try:
+                # Generate temporary password
+                temp_password = ''.join(random.choices(
+                    string.ascii_letters + string.digits + string.punctuation, k=12
+                ))
+                
+                # Generate unique Atlas ID
+                from accounts.utils import generate_unique_atlas_id
+                atlas_id = generate_unique_atlas_id(User)
+                
+                # Create admin user
+                user = User.objects.create_user(
+                    email=form.cleaned_data['email'],
+                    username=form.cleaned_data['email'],
+                    password=temp_password,
+                    full_name=form.cleaned_data['full_name'],
+                    title=form.cleaned_data.get('title', 'MR'),
+                    company_name=form.cleaned_data.get('company_name', ''),
+                    phone_number=form.cleaned_data.get('phone_number', ''),
+                    country=form.cleaned_data.get('country', 'NG'),
+                    business_type=form.cleaned_data.get('business_type', 'SERVICE_PROVIDER'),
+                    atlas_id=atlas_id,
+                    is_admin=True,
+                    is_staff=True,
+                    is_email_verified=True
+                )
+                
+                # Assign roles
+                roles = form.cleaned_data['roles']
+                for role in roles:
+                    UserRole.objects.create(
+                        user=user,
+                        role=role,
+                        assigned_by=request.user,
+                        is_active=True
+                    )
+                
+                # Send welcome email
+                try:
+                    role_names = ', '.join([role.name for role in roles])
+                    # Use FRONTEND_URL automatically (same as referral links)
+                    frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
+                    login_url = f"{frontend_url}/admin/login"
+                    
+                    subject = 'Welcome to Atlas Admin Dashboard - Your Account Details'
+                    message = f'''Hello {user.full_name},
+
+Your admin account has been created by {request.user.full_name or request.user.email}.
+
+Login Details:
+--------------
+Email: {user.email}
+Temporary Password: {temp_password}
+Atlas ID: {atlas_id}
+
+Assigned Role(s): {role_names}
+
+Login Link: {login_url}
+
+Please use this alternative admin login link for now: http://34.239.228.72:8000/admin/login/?next=/admin/
+
+IMPORTANT: 
+- Please login and change your password immediately.
+- Your temporary password is only shown once in this email.
+- Keep your login credentials secure.
+
+You can now access the admin dashboard with the permissions assigned to your role(s).
+
+If you have any questions or need assistance, please contact the super admin.
+
+Thank you,
+Atlas Admin Team
+'''
+                    
+                    send_mail(
+                        subject=subject,
+                        message=message,
+                        from_email=settings.DEFAULT_FROM_EMAIL,
+                        recipient_list=[user.email],
+                        fail_silently=False
+                    )
+                    
+                    messages.success(
+                        request, 
+                        f'Admin user {user.email} created successfully! '
+                        f'Welcome email sent with login details.'
+                    )
+                except Exception as e:
+                    messages.warning(
+                        request,
+                        f'Admin user {user.email} created successfully, '
+                        f'but email failed to send: {str(e)}'
+                    )
+                
+                return redirect('admin:index')
+                
+            except Exception as e:
+                messages.error(request, f'Error creating admin user: {str(e)}')
+    else:
+        form = AdminRegistrationForm()
+    
+    context = {
+        'form': form,
+        'title': 'Register New Admin User',
+        'site_title': admin_site.site_title,
+        'site_header': admin_site.site_header,
+        'has_permission': True,
+    }
+    
+    return render(request, 'admin/register_admin.html', context)
+
+# Add the custom URL to the admin site
+admin_site.get_urls = get_admin_urls(admin_site.get_urls)
