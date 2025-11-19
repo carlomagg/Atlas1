@@ -57,15 +57,16 @@ class ProductRequestReplyInline(admin.TabularInline):
 class CategoryGroupAdmin(admin.ModelAdmin):
     list_display = ['name', 'slug', 'created_by', 'created_at']
     list_filter = ['created_at']
-    search_fields = ['name', 'description']
+    search_fields = ['name__icontains', 'description__icontains', 'slug__icontains']
     readonly_fields = ['slug', 'created_at', 'updated_at']
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
     list_display = ['name', 'parent', 'group', 'display_subcategories', 'slug', 'created_by', 'created_at']
     list_filter = ['parent', 'group', 'created_at']
-    search_fields = ['name', 'description']
+    search_fields = ['name__icontains', 'description__icontains', 'slug__icontains', 'parent__name__icontains', 'children__name__icontains', 'group__name__icontains']
     readonly_fields = ['slug', 'created_at', 'updated_at']
+    autocomplete_fields = ['parent', 'group']
     
     def get_queryset(self, request):
         """Return categories ordered by hierarchy"""
@@ -151,9 +152,10 @@ reject_products.short_description = "Reject selected products (requires editing 
 class ProductAdmin(admin.ModelAdmin):
     list_display = ['title', 'category', 'seller', 'status', 'is_active', 'is_featured', 'view_count', 'created_at']
     list_filter = ['category', 'status', 'is_active', 'is_featured', 'created_at']
-    search_fields = ['title', 'description', 'keywords', 'article_model_no']
+    search_fields = ['title__icontains', 'description__icontains', 'keywords__icontains', 'article_model_no__icontains', 'category__name__icontains', 'category__parent__name__icontains', 'seller__full_name__icontains', 'seller__email__icontains']
     readonly_fields = ['slug', 'view_count', 'created_at', 'updated_at', 'processed_at']
     filter_horizontal = ['related_products']
+    autocomplete_fields = ['category']
     inlines = [ProductMediaInline, ProductBrochureInline, ProductReviewInline, ProductSpecificationInline, ProductAdditionalFileInline]
     actions = [approve_products, reject_products]
     fieldsets = (
@@ -195,7 +197,7 @@ class ProductAdmin(admin.ModelAdmin):
 class ProductAdditionalFileAdmin(admin.ModelAdmin):
     list_display = ['id', 'product', 'field_type', 'title', 'file', 'created_at']
     list_filter = ['field_type', 'created_at', 'product__category']
-    search_fields = ['title', 'product__title', 'product__seller__full_name']
+    search_fields = ['title__icontains', 'product__title__icontains', 'product__seller__full_name__icontains', 'product__category__name__icontains']
     readonly_fields = ['created_at']
     raw_id_fields = ['product']
 
@@ -203,14 +205,14 @@ class ProductAdditionalFileAdmin(admin.ModelAdmin):
 class ProductReviewAdmin(admin.ModelAdmin):
     list_display = ['product', 'user', 'rating', 'created_at']
     list_filter = ['rating', 'created_at']
-    search_fields = ['comment', 'user__email', 'product__title']
+    search_fields = ['comment__icontains', 'user__email__icontains', 'user__full_name__icontains', 'product__title__icontains', 'product__category__name__icontains']
     readonly_fields = ['created_at', 'updated_at']
 
 @admin.register(ProductMedia)
 class ProductMediaAdmin(admin.ModelAdmin):
     list_display = ['id', 'product', 'media_type', 'title', 'is_primary', 'file', 'created_at']
     list_filter = ['media_type', 'is_primary', 'created_at', 'product__category']
-    search_fields = ['title', 'product__title', 'product__seller__full_name', 'product__category__name']
+    search_fields = ['title__icontains', 'product__title__icontains', 'product__seller__full_name__icontains', 'product__category__name__icontains', 'product__category__parent__name__icontains']
     readonly_fields = ['created_at']
     list_select_related = ['product', 'product__category', 'product__seller']
     
@@ -367,21 +369,23 @@ class ProductRequestAdmin(admin.ModelAdmin):
         'created_at'
     ]
     search_fields = [
-        'product_name',
-        'created_by__email',
-        'created_by__full_name',
-        'details',
-        'country_text',
-        'state_text',
-        'local_government_text',
-        'category__name',
-        'category_text_input'
+        'product_name__icontains',
+        'created_by__email__icontains',
+        'created_by__full_name__icontains',
+        'details__icontains',
+        'country_text__icontains',
+        'state_text__icontains',
+        'local_government_text__icontains',
+        'category__name__icontains',
+        'category__parent__name__icontains',
+        'category_text_input__icontains'
     ]
     readonly_fields = [
         'created_at',
         'last_activity_at',
         'closed_at'
     ]
+    autocomplete_fields = ['category']
     inlines = [ProductRequestReplyInline]
     fieldsets = [
         ('Basic Information', {
@@ -440,7 +444,7 @@ class ProductRequestAdmin(admin.ModelAdmin):
 class ProductRequestReplyAdmin(admin.ModelAdmin):
     list_display = ['product_request', 'sender', 'created_at']
     list_filter = ['created_at', 'sender']
-    search_fields = ['message', 'sender__email', 'product_request__product_name']
+    search_fields = ['message__icontains', 'sender__email__icontains', 'sender__full_name__icontains', 'product_request__product_name__icontains', 'product_request__category__name__icontains']
     readonly_fields = ['created_at']
 
 
@@ -448,7 +452,7 @@ class ProductRequestReplyAdmin(admin.ModelAdmin):
 class ContactSellerRequestAdmin(admin.ModelAdmin):
     list_display = ['product', 'sender', 'quantity', 'unit_type', 'custom_unit', 'created_at']
     list_filter = ['unit_type', 'created_at', 'product__category']
-    search_fields = ['product__title', 'sender__email', 'sender__full_name', 'sourcing_details']
+    search_fields = ['product__title__icontains', 'product__category__name__icontains', 'product__category__parent__name__icontains', 'sender__email__icontains', 'sender__full_name__icontains', 'sourcing_details__icontains']
     readonly_fields = ['created_at']
     date_hierarchy = 'created_at'
     raw_id_fields = ['product', 'sender']
@@ -458,7 +462,7 @@ class ContactSellerRequestAdmin(admin.ModelAdmin):
 class ProductGroupAdmin(admin.ModelAdmin):
     list_display = ['name', 'created_by', 'product_count', 'approved_product_count', 'is_active', 'is_featured', 'display_order', 'privacy_status', 'created_at']
     list_filter = ['is_active', 'is_featured', 'created_by', 'created_at']
-    search_fields = ['name', 'description', 'created_by__company_name', 'created_by__email']
+    search_fields = ['name__icontains', 'description__icontains', 'slug__icontains', 'created_by__company_name__icontains', 'created_by__email__icontains', 'created_by__full_name__icontains', 'products__title__icontains', 'products__category__name__icontains']
     readonly_fields = ['slug', 'created_at', 'updated_at', 'privacy_info']
     filter_horizontal = ['products']
     ordering = ['display_order', '-created_at']
