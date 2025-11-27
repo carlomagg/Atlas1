@@ -36,7 +36,10 @@ from .views import (
     QuickGuidePublicListView,
     QuickGuidePublicDetailView,
     QuickGuideTypesView,
-    quick_guides_public_list
+    quick_guides_public_list,
+    # Admin subscription and booster management
+    AdminSubscriptionManagementView,
+    AdminDailyBoosterManagementView
 )
 
 # DRF router for viewsets
@@ -97,4 +100,8 @@ urlpatterns = [
     
     # Alternative function-based endpoint for testing
     path('quick-guides/public-alt/', quick_guides_public_list, name='quick-guides-public-alt'),
+    
+    # Admin subscription and booster management endpoints
+    path('subscriptions/manage/', AdminSubscriptionManagementView.as_view(), name='admin-subscription-management'),
+    path('boosters/manage/', AdminDailyBoosterManagementView.as_view(), name='admin-booster-management'),
 ] 

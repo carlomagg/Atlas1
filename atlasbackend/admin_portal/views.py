@@ -27,13 +27,25 @@ from .serializers import (
     ContactAdminResponseSerializer, QuickGuideSerializer,
     QuickGuideListSerializer, QuickGuidePublicSerializer,
     QuickGuideCreateSerializer, QuickGuideStatsSerializer,
-    AdminRegistrationSerializer
+    AdminRegistrationSerializer, AdminSubscriptionPurchaseSerializer,
+    AdminDailyBoosterPurchaseSerializer
 )
 from .permissions import IsAdmin, HasAdminPermission, HasSpecificPermission
 from accounts.models import PreRegistration, AgentApplication, BusinessVerification
 from accounts.views import generate_otp, send_otp_email
 from accounts.serializers import UserSerializer, AdminUserSerializer, DetailedAgentSerializer, BusinessVerificationDetailSerializer, BusinessVerificationListSerializer
-from products.models import ProductRequest
+from products.models import ProductRequest, Product
+from transactions.models import (
+    SubscriptionPackage, Subscription, DailyBoosterPackage, DailyBooster,
+    UserWallet, WalletTransaction, PaystackTransaction
+)
+from transactions.serializers import (
+    SubscriptionPackageSerializer, DailyBoosterPackageSerializer,
+    SubscriptionSerializer, DailyBoosterSerializer
+)
+from transactions.paystack_utils import PaystackAPI
+from decimal import Decimal
+import uuid
 
 User = get_user_model()
 
@@ -1452,3 +1464,367 @@ def upload_rich_text_image(request):
         return Response({
             'error': f'Upload failed: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class AdminSubscriptionManagementView(APIView):
+    """Admin interface for managing user subscriptions"""
+    permission_classes = [IsAuthenticated, IsAdminUser]
+
+    def get(self, request):
+        """Get subscription packages and user subscription data"""
+        # Get all active subscription packages
+        packages = SubscriptionPackage.objects.filter(is_active=True)
+        package_serializer = SubscriptionPackageSerializer(packages, many=True)
+        
+        # Get user subscriptions if user_id is provided
+        user_id = request.query_params.get('user_id')
+        user_subscriptions = []
+        user_products = []
+        
+        if user_id:
+            try:
+                user = User.objects.get(id=user_id)
+                subscriptions = Subscription.objects.filter(user=user).order_by('-created_at')
+                user_subscriptions = SubscriptionSerializer(subscriptions, many=True).data
+                
+                # Get user's products for booster management
+                products = Product.objects.filter(created_by=user)
+                user_products = [{'id': p.id, 'title': p.title} for p in products]
+                
+            except User.DoesNotExist:
+                pass
+        
+        return Response({
+            'status': 'success',
+            'data': {
+                'packages': package_serializer.data,
+                'user_subscriptions': user_subscriptions,
+                'user_products': user_products
+            }
+        })
+
+    def post(self, request):
+        """Purchase subscription for a user"""
+        serializer = AdminSubscriptionPurchaseSerializer(data=request.data)
+        if serializer.is_valid():
+            try:
+                user_id = serializer.validated_data['user_id']
+                package_id = serializer.validated_data['package_id']
+                payment_method = serializer.validated_data['payment_method']
+                callback_url = serializer.validated_data.get('callback_url')
+                
+                user = User.objects.get(id=user_id)
+                package = SubscriptionPackage.objects.get(id=package_id, is_active=True)
+                
+                # Check business type compatibility
+                if hasattr(user, 'business_type') and user.business_type:
+                    if user.business_type != package.business_type:
+                        return Response({
+                            'status': 'error',
+                            'message': f'Package is for {package.get_business_type_display()} but user is {user.get_business_type_display() if hasattr(user, "get_business_type_display") else user.business_type}'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                
+                # Check for existing active subscription
+                existing_subscription = Subscription.objects.filter(
+                    user=user,
+                    status='ACTIVE',
+                    end_date__gt=timezone.now()
+                ).first()
+                
+                upgrade_info = None
+                if existing_subscription:
+                    upgrade_info = {
+                        'from_package': existing_subscription.package.name,
+                        'to_package': package.name,
+                        'previous_end_date': existing_subscription.end_date
+                    }
+                    # Mark existing subscription as cancelled for upgrade
+                    existing_subscription.status = 'CANCELLED'
+                    existing_subscription.save()
+                
+                if payment_method == 'wallet':
+                    # Process wallet payment
+                    wallet, created = UserWallet.objects.get_or_create(
+                        user=user,
+                        defaults={'available_balance': Decimal('0.00')}
+                    )
+                    
+                    if wallet.has_sufficient_balance(package.price):
+                        # Debit wallet first
+                        success = wallet.debit(
+                            amount=package.price,
+                            transaction_type='subscription',
+                            description=f'Admin subscription purchase - {package.name} for {user.email}'
+                        )
+                        
+                        if success:
+                            # Create and activate subscription (payment reference auto-generated)
+                            subscription = Subscription.objects.create(
+                                user=user,
+                                package=package,
+                                amount_paid=package.price,
+                                payment_reference=f"ADMIN_WALLET_{uuid.uuid4().hex[:12].upper()}"
+                            )
+                            subscription.activate_subscription()
+                            
+                            message = f'Subscription {"upgraded" if upgrade_info else "purchased"} successfully for {user.email}'
+                            
+                            return Response({
+                                'status': 'success',
+                                'message': message,
+                                'data': {
+                                    'subscription_id': subscription.id,
+                                    'payment_method': 'wallet',
+                                    'amount_paid': str(package.price),
+                                    'upgrade_info': upgrade_info,
+                                    'subscription': SubscriptionSerializer(subscription).data
+                                }
+                            }, status=status.HTTP_201_CREATED)
+                        else:
+                            subscription.delete()
+                            return Response({
+                                'status': 'error',
+                                'message': 'Wallet debit failed'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                    else:
+                        return Response({
+                            'status': 'error',
+                            'message': f'Insufficient wallet balance. Available: ₦{wallet.available_balance}, Required: ₦{package.price}'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                
+                else:  # paystack payment
+                    # Create pending subscription (payment reference auto-generated)
+                    subscription = Subscription.objects.create(
+                        user=user,
+                        package=package,
+                        amount_paid=package.price,
+                        payment_reference=f"ADMIN_PAYSTACK_{uuid.uuid4().hex[:12].upper()}",
+                        status='PENDING'
+                    )
+                    
+                    # Initialize Paystack transaction
+                    paystack_api = PaystackAPI()
+                    paystack_transaction, response = paystack_api.initialize_transaction(
+                        user=user,
+                        amount=package.price,
+                        transaction_type='subscription',
+                        callback_url=callback_url,
+                        metadata={
+                            'transaction_type': 'admin_subscription_purchase',
+                            'subscription_id': subscription.id,
+                            'package_id': package.id,
+                            'user_id': user.id,
+                            'admin_id': request.user.id,
+                            'upgrade_info': upgrade_info
+                        }
+                    )
+                    
+                    return Response({
+                        'status': 'success',
+                        'message': 'Paystack transaction initialized',
+                        'data': {
+                            'subscription_id': subscription.id,
+                            'payment_method': 'paystack',
+                            'reference': paystack_transaction.reference,
+                            'authorization_url': paystack_transaction.authorization_url,
+                            'access_code': paystack_transaction.access_code,
+                            'amount': str(package.price),
+                            'upgrade_info': upgrade_info
+                        }
+                    }, status=status.HTTP_201_CREATED)
+                    
+            except Exception as e:
+                return Response({
+                    'status': 'error',
+                    'message': f'Subscription purchase failed: {str(e)}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+        
+        return Response({
+            'status': 'error',
+            'message': 'Invalid data',
+            'errors': serializer.errors
+        }, status=status.HTTP_400_BAD_REQUEST)
+
+
+class AdminDailyBoosterManagementView(APIView):
+    """Admin interface for managing user daily boosters"""
+    permission_classes = [IsAuthenticated, IsAdminUser]
+
+    def get(self, request):
+        """Get daily booster packages and user booster data"""
+        # Get all active daily booster packages
+        packages = DailyBoosterPackage.objects.filter(is_active=True)
+        package_serializer = DailyBoosterPackageSerializer(packages, many=True)
+        
+        # Get user boosters if user_id is provided
+        user_id = request.query_params.get('user_id')
+        user_boosters = []
+        user_products = []
+        
+        if user_id:
+            try:
+                user = User.objects.get(id=user_id)
+                boosters = DailyBooster.objects.filter(user=user).order_by('-created_at')
+                user_boosters = DailyBoosterSerializer(boosters, many=True).data
+                
+                # Get user's products
+                products = Product.objects.filter(created_by=user)
+                user_products = [{'id': p.id, 'title': p.title} for p in products]
+                
+            except User.DoesNotExist:
+                pass
+        
+        return Response({
+            'status': 'success',
+            'data': {
+                'packages': package_serializer.data,
+                'user_boosters': user_boosters,
+                'user_products': user_products
+            }
+        })
+
+    def post(self, request):
+        """Purchase daily booster for a user's product"""
+        serializer = AdminDailyBoosterPurchaseSerializer(data=request.data)
+        if serializer.is_valid():
+            try:
+                user_id = serializer.validated_data['user_id']
+                product_id = serializer.validated_data['product_id']
+                package_id = serializer.validated_data['package_id']
+                payment_method = serializer.validated_data['payment_method']
+                callback_url = serializer.validated_data.get('callback_url')
+                
+                user = User.objects.get(id=user_id)
+                product = Product.objects.get(id=product_id)
+                package = DailyBoosterPackage.objects.get(id=package_id, is_active=True)
+                
+                # Validate product belongs to user
+                if product.created_by != user:
+                    return Response({
+                        'status': 'error',
+                        'message': 'Product does not belong to the specified user'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                # Check for existing active booster for this product
+                existing_booster = DailyBooster.objects.filter(
+                    product=product,
+                    status='ACTIVE',
+                    end_date__gt=timezone.now()
+                ).first()
+                
+                if existing_booster:
+                    return Response({
+                        'status': 'error',
+                        'message': f'Product "{product.title}" already has an active booster until {existing_booster.end_date}'
+                    }, status=status.HTTP_400_BAD_REQUEST)
+                
+                if payment_method == 'wallet':
+                    # Process wallet payment
+                    wallet, created = UserWallet.objects.get_or_create(
+                        user=user,
+                        defaults={'available_balance': Decimal('0.00')}
+                    )
+                    
+                    if wallet.has_sufficient_balance(package.price):
+                        # Debit wallet first
+                        success = wallet.debit(
+                            amount=package.price,
+                            transaction_type='boost',
+                            description=f'Admin daily booster purchase - {package.name} for product "{product.title}" by {user.email}'
+                        )
+                        
+                        if success:
+                            # Create and activate booster (payment reference auto-generated)
+                            daily_booster = DailyBooster.objects.create(
+                                user=user,
+                                product=product,
+                                package=package,
+                                amount_paid=package.price,
+                                payment_reference=f"ADMIN_BOOST_WALLET_{uuid.uuid4().hex[:12].upper()}",
+                                payment_method='wallet',
+                                status='PENDING'
+                            )
+                            # Get the wallet transaction for reference
+                            wallet_transaction = WalletTransaction.objects.filter(
+                                wallet=wallet,
+                                description__contains=f'Admin daily booster purchase - {package.name}'
+                            ).order_by('-created_at').first()
+                            
+                            daily_booster.wallet_transaction = wallet_transaction
+                            daily_booster.activate_booster()
+                            
+                            return Response({
+                                'status': 'success',
+                                'message': f'Daily booster purchased successfully for product "{product.title}"',
+                                'data': {
+                                    'booster_id': daily_booster.id,
+                                    'payment_method': 'wallet',
+                                    'amount_paid': str(package.price),
+                                    'booster': DailyBoosterSerializer(daily_booster).data
+                                }
+                            }, status=status.HTTP_201_CREATED)
+                        else:
+                            daily_booster.delete()
+                            return Response({
+                                'status': 'error',
+                                'message': 'Wallet debit failed'
+                            }, status=status.HTTP_400_BAD_REQUEST)
+                    else:
+                        return Response({
+                            'status': 'error',
+                            'message': f'Insufficient wallet balance. Available: ₦{wallet.available_balance}, Required: ₦{package.price}'
+                        }, status=status.HTTP_400_BAD_REQUEST)
+                
+                else:  # paystack payment
+                    # Create pending booster (payment reference auto-generated)
+                    daily_booster = DailyBooster.objects.create(
+                        user=user,
+                        product=product,
+                        package=package,
+                        amount_paid=package.price,
+                        payment_reference=f"ADMIN_BOOST_PAYSTACK_{uuid.uuid4().hex[:12].upper()}",
+                        payment_method='paystack',
+                        status='PENDING'
+                    )
+                    
+                    # Initialize Paystack transaction
+                    paystack_api = PaystackAPI()
+                    paystack_transaction, response = paystack_api.initialize_transaction(
+                        user=user,
+                        amount=package.price,
+                        transaction_type='boost',
+                        callback_url=callback_url,
+                        metadata={
+                            'transaction_type': 'admin_daily_booster_purchase',
+                            'booster_id': daily_booster.id,
+                            'product_id': product.id,
+                            'package_id': package.id,
+                            'user_id': user.id,
+                            'admin_id': request.user.id
+                        }
+                    )
+                    
+                    return Response({
+                        'status': 'success',
+                        'message': 'Paystack transaction initialized',
+                        'data': {
+                            'booster_id': daily_booster.id,
+                            'payment_method': 'paystack',
+                            'reference': paystack_transaction.reference,
+                            'authorization_url': paystack_transaction.authorization_url,
+                            'access_code': paystack_transaction.access_code,
+                            'amount': str(package.price)
+                        }
+                    }, status=status.HTTP_201_CREATED)
+                    
+            except Exception as e:
+                return Response({
+                    'status': 'error',
+                    'message': f'Daily booster purchase failed: {str(e)}'
+                }, status=status.HTTP_400_BAD_REQUEST)
+        
+        return Response({
+            'status': 'error',
+            'message': 'Invalid data',
+            'errors': serializer.errors
+        }, status=status.HTTP_400_BAD_REQUEST)

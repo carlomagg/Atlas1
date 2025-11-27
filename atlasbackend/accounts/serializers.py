@@ -6,6 +6,7 @@ from phonenumber_field.serializerfields import PhoneNumberField
 from django_countries.serializers import CountryFieldMixin
 from django_countries.serializer_fields import CountryField
 from .models import PreRegistration, AgentApplication, BusinessVerification, BusinessOwner, ReferralEarning
+from products.models import Category
 from .utils import generate_unique_atlas_id
 import phonenumbers
 from django.db import models
@@ -811,19 +812,10 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
     certificate_of_incorporation_url = serializers.URLField(required=False)
     photo_id = serializers.FileField(required=False)
     photo_id_url = serializers.URLField(required=False)
-    industry = serializers.ChoiceField(choices=[
-        ('Electronics and Gadget', 'Electronics and Gadget'),
-        ('Home & Living', 'Home & Living'),
-        ('Fashion Apparel', 'Fashion Apparel'),
-        ('Computer Product', 'Computer Product'),
-        ('Construction & Decoration', 'Construction & Decoration'),
-        ('Lights & Lightening', 'Lights & Lightening'),
-        ('Arts & Crafts', 'Arts & Crafts'),
-        ('Jewelry & Accessories', 'Jewelry & Accessories'),
-        ('Others', 'Others')
-    ], error_messages={
-        'invalid_choice': 'Invalid industry. Allowed: Electronics and Gadget | Home & Living | Fashion Apparel | Computer Product | Construction & Decoration | Lights & Lightening | Arts & Crafts | Jewelry & Accessories | Others.'
-    })
+    # Industry now points to a Category (root categories only). Frontend should send the root category ID.
+    industry = serializers.PrimaryKeyRelatedField(
+        queryset=Category.objects.filter(parent=None)
+    )
     custom_industry = serializers.CharField(required=False, allow_blank=True, max_length=255, help_text='Specify your industry when "Others" is selected')
     # Explicit choices for incorporation_type to surface clearer errors
     incorporation_type = serializers.ChoiceField(choices=[
@@ -901,14 +893,6 @@ class BusinessVerificationSerializer(serializers.ModelSerializer):
     
     def validate(self, data):
         errors = {}
-        
-        # Validate custom industry when "Others" is selected
-        if data.get('industry') == 'Others':
-            custom_industry = data.get('custom_industry', '').strip()
-            if not custom_industry:
-                errors['custom_industry'] = 'Please specify your industry when "Others" is selected'
-            elif len(custom_industry) < 2:
-                errors['custom_industry'] = 'Custom industry must be at least 2 characters long'
         
         # Validate certificate of incorporation
         if not (data.get('certificate_of_incorporation') or data.get('certificate_of_incorporation_url')):

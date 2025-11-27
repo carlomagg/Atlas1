@@ -2,15 +2,21 @@ from django.contrib import admin
 from django.utils.html import format_html
 from django.utils import timezone
 from django import forms
-from django.shortcuts import render
-from django.http import HttpResponseRedirect
-from django.urls import path
+from django.shortcuts import render, redirect
+from django.http import HttpResponseRedirect, JsonResponse
+from django.urls import path, reverse
+from django.contrib import messages
+from django.contrib.auth import get_user_model
 from .models import (
     Invoice, InvoiceItem, InvoiceDocument, Statement,
     SubscriptionPackage, Subscription, UserWallet, 
     WalletTransaction, PaystackTransaction, DailyBoosterPackage, DailyBooster
 )
 from .forms import SubscriptionPackageAdminForm, DailyBoosterPackageAdminForm, FeatureFormSet
+from decimal import Decimal
+import uuid
+
+User = get_user_model()
 
 class InvoiceItemInline(admin.TabularInline):
     model = InvoiceItem
@@ -336,7 +342,7 @@ class WalletTransactionInline(admin.TabularInline):
 
 @admin.register(UserWallet)
 class UserWalletAdmin(admin.ModelAdmin):
-    list_display = ['user', 'formatted_balance', 'total_deposits', 'total_withdrawals', 'created_at']
+    list_display = ['user', 'formatted_balance', 'total_deposits', 'total_withdrawals', 'subscription_actions', 'booster_actions', 'created_at']
     list_filter = ['created_at']
     search_fields = ['user__email', 'user__full_name', 'paystack_customer_code']
     readonly_fields = ['available_balance', 'total_deposits', 'total_withdrawals', 'created_at', 'updated_at']
@@ -359,6 +365,248 @@ class UserWalletAdmin(admin.ModelAdmin):
     def formatted_balance(self, obj):
         return f"₦{obj.available_balance:,.2f}"
     formatted_balance.short_description = 'Available Balance'
+    
+    def subscription_actions(self, obj):
+        """Add subscription management buttons"""
+        user_id = obj.user.id
+        return format_html(
+            '<a class="button" href="{}?user_id={}" target="_blank" style="background-color: #417690; color: white; padding: 5px 10px; text-decoration: none; border-radius: 3px;">💳 Buy Subscription</a>',
+            reverse('admin:transactions_userwallet_purchase_subscription'),
+            user_id
+        )
+    subscription_actions.short_description = 'Subscription'
+    subscription_actions.allow_tags = True
+    
+    def booster_actions(self, obj):
+        """Add booster management buttons"""
+        user_id = obj.user.id
+        return format_html(
+            '<a class="button" href="{}?user_id={}" target="_blank" style="background-color: #28a745; color: white; padding: 5px 10px; text-decoration: none; border-radius: 3px;">🚀 Buy Booster</a>',
+            reverse('admin:transactions_userwallet_purchase_booster'),
+            user_id
+        )
+    booster_actions.short_description = 'Booster'
+    booster_actions.allow_tags = True
+    
+    def get_urls(self):
+        urls = super().get_urls()
+        custom_urls = [
+            path('purchase-subscription/', self.admin_site.admin_view(self.purchase_subscription_view), name='transactions_userwallet_purchase_subscription'),
+            path('purchase-booster/', self.admin_site.admin_view(self.purchase_booster_view), name='transactions_userwallet_purchase_booster'),
+            path('process-subscription/', self.admin_site.admin_view(self.process_subscription), name='transactions_userwallet_process_subscription'),
+            path('process-booster/', self.admin_site.admin_view(self.process_booster), name='transactions_userwallet_process_booster'),
+        ]
+        return custom_urls + urls
+    
+    def purchase_subscription_view(self, request):
+        """Admin view for purchasing subscriptions"""
+        user_id = request.GET.get('user_id')
+        user = None
+        
+        if user_id:
+            try:
+                user = User.objects.get(id=user_id)
+            except User.DoesNotExist:
+                messages.error(request, f'User with ID {user_id} not found.')
+        
+        # Get all active subscription packages
+        packages = SubscriptionPackage.objects.filter(is_active=True)
+        
+        # Get user's current subscriptions
+        user_subscriptions = []
+        if user:
+            user_subscriptions = Subscription.objects.filter(user=user).order_by('-created_at')[:5]
+        
+        context = {
+            'title': 'Purchase Subscription for User',
+            'user': user,
+            'user_id': user_id,
+            'packages': packages,
+            'user_subscriptions': user_subscriptions,
+            'opts': self.model._meta,
+        }
+        
+        return render(request, 'admin/transactions/purchase_subscription.html', context)
+    
+    def purchase_booster_view(self, request):
+        """Admin view for purchasing daily boosters"""
+        user_id = request.GET.get('user_id')
+        user = None
+        user_products = []
+        
+        if user_id:
+            try:
+                user = User.objects.get(id=user_id)
+                # Get user's products
+                from products.models import Product
+                # Product model uses 'seller' as the owner field, not 'created_by'
+                user_products = Product.objects.filter(seller=user)
+            except User.DoesNotExist:
+                messages.error(request, f'User with ID {user_id} not found.')
+        
+        # Get all active booster packages
+        packages = DailyBoosterPackage.objects.filter(is_active=True)
+        
+        # Get user's current boosters
+        user_boosters = []
+        if user:
+            user_boosters = DailyBooster.objects.filter(user=user).order_by('-created_at')[:5]
+        
+        context = {
+            'title': 'Purchase Daily Booster for User',
+            'user': user,
+            'user_id': user_id,
+            'packages': packages,
+            'user_products': user_products,
+            'user_boosters': user_boosters,
+            'opts': self.model._meta,
+        }
+        
+        return render(request, 'admin/transactions/purchase_booster.html', context)
+    
+    def process_subscription(self, request):
+        """Process subscription purchase"""
+        if request.method == 'POST':
+            try:
+                user_id = request.POST.get('user_id')
+                package_id = request.POST.get('package_id')
+                payment_method = request.POST.get('payment_method', 'wallet')
+                
+                user = User.objects.get(id=user_id)
+                package = SubscriptionPackage.objects.get(id=package_id, is_active=True)
+                
+                # Check business type compatibility
+                if hasattr(user, 'business_type') and user.business_type:
+                    if user.business_type != package.business_type:
+                        messages.error(request, f'Package is for {package.get_business_type_display()} but user is {user.get_business_type_display() if hasattr(user, "get_business_type_display") else user.business_type}')
+                        return redirect(f'{reverse("admin:transactions_userwallet_purchase_subscription")}?user_id={user_id}')
+                
+                if payment_method == 'wallet':
+                    wallet, created = UserWallet.objects.get_or_create(
+                        user=user,
+                        defaults={'available_balance': Decimal('0.00')}
+                    )
+                    
+                    if wallet.has_sufficient_balance(package.price):
+                        # Check for existing active subscription
+                        existing_subscription = Subscription.objects.filter(
+                            user=user,
+                            status='ACTIVE',
+                            end_date__gt=timezone.now()
+                        ).first()
+                        
+                        if existing_subscription:
+                            existing_subscription.status = 'CANCELLED'
+                            existing_subscription.save()
+                        
+                        # Debit wallet
+                        success = wallet.debit(
+                            amount=package.price,
+                            transaction_type='subscription',
+                            description=f'Admin subscription purchase - {package.name} for {user.email}'
+                        )
+                        
+                        if success:
+                            # Create and activate subscription
+                            subscription = Subscription.objects.create(
+                                user=user,
+                                package=package,
+                                amount_paid=package.price,
+                                payment_reference=f"ADMIN_WALLET_{uuid.uuid4().hex[:12].upper()}"
+                            )
+                            subscription.activate_subscription()
+                            
+                            messages.success(request, f'Subscription "{package.name}" purchased successfully for {user.email} using wallet payment.')
+                        else:
+                            messages.error(request, 'Wallet debit failed.')
+                    else:
+                        messages.error(request, f'Insufficient wallet balance. Available: ₦{wallet.available_balance}, Required: ₦{package.price}')
+                else:
+                    messages.info(request, 'Paystack payment method selected. Please use the API endpoint for Paystack payments.')
+                
+            except Exception as e:
+                messages.error(request, f'Error processing subscription: {str(e)}')
+        
+        return redirect(f'{reverse("admin:transactions_userwallet_purchase_subscription")}?user_id={user_id}')
+    
+    def process_booster(self, request):
+        """Process booster purchase"""
+        if request.method == 'POST':
+            try:
+                user_id = request.POST.get('user_id')
+                product_id = request.POST.get('product_id')
+                package_id = request.POST.get('package_id')
+                payment_method = request.POST.get('payment_method', 'wallet')
+                
+                user = User.objects.get(id=user_id)
+                from products.models import Product
+                product = Product.objects.get(id=product_id)
+                package = DailyBoosterPackage.objects.get(id=package_id, is_active=True)
+                
+                # Validate product belongs to user
+                # Product model uses 'seller' as the owner field
+                if product.seller != user:
+                    messages.error(request, 'Product does not belong to the specified user')
+                    return redirect(f'{reverse("admin:transactions_userwallet_purchase_booster")}?user_id={user_id}')
+                
+                # Check for existing active booster
+                existing_booster = DailyBooster.objects.filter(
+                    product=product,
+                    status='ACTIVE',
+                    end_date__gt=timezone.now()
+                ).first()
+                
+                if existing_booster:
+                    messages.error(request, f'Product "{product.title}" already has an active booster until {existing_booster.end_date}')
+                    return redirect(f'{reverse("admin:transactions_userwallet_purchase_booster")}?user_id={user_id}')
+                
+                if payment_method == 'wallet':
+                    wallet, created = UserWallet.objects.get_or_create(
+                        user=user,
+                        defaults={'available_balance': Decimal('0.00')}
+                    )
+                    
+                    if wallet.has_sufficient_balance(package.price):
+                        # Debit wallet
+                        success = wallet.debit(
+                            amount=package.price,
+                            transaction_type='boost',
+                            description=f'Admin daily booster purchase - {package.name} for product "{product.title}" by {user.email}'
+                        )
+                        
+                        if success:
+                            # Create and activate booster
+                            daily_booster = DailyBooster.objects.create(
+                                user=user,
+                                product=product,
+                                package=package,
+                                amount_paid=package.price,
+                                payment_reference=f"ADMIN_BOOST_WALLET_{uuid.uuid4().hex[:12].upper()}",
+                                payment_method='wallet',
+                                status='PENDING'
+                            )
+                            
+                            # Get wallet transaction for reference
+                            wallet_transaction = WalletTransaction.objects.filter(
+                                wallet=wallet,
+                                description__contains=f'Admin daily booster purchase - {package.name}'
+                            ).order_by('-created_at').first()
+                            
+                            daily_booster.wallet_transaction = wallet_transaction
+                            daily_booster.activate_booster()
+                            
+                            messages.success(request, f'Daily booster "{package.name}" purchased successfully for product "{product.title}"')
+                        else:
+                            messages.error(request, 'Wallet debit failed.')
+                    else:
+                        messages.error(request, f'Insufficient wallet balance. Available: ₦{wallet.available_balance}, Required: ₦{package.price}')
+                else:
+                    messages.info(request, 'Paystack payment method selected. Please use the API endpoint for Paystack payments.')
+                
+            except Exception as e:
+                messages.error(request, f'Error processing booster: {str(e)}')
+        
+        return redirect(f'{reverse("admin:transactions_userwallet_purchase_booster")}?user_id={user_id}')
     
     def get_queryset(self, request):
         return super().get_queryset(request).select_related('user')

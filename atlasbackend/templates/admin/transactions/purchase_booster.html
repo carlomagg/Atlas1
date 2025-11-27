@@ -1,0 +1,222 @@
+{% extends "admin/base_site.html" %}
+{% load i18n admin_urls static admin_modify %}
+
+{% block title %}{{ title }} | {{ site_title|default:_('Django site admin') }}{% endblock %}
+
+{% block extrahead %}
+{{ block.super }}
+<style>
+    .admin-module {
+        background: #fff;
+        border-radius: 4px;
+        padding: 15px 20px;
+        margin-top: 10px;
+    }
+    .form-row {
+        margin-bottom: 15px;
+        max-width: 520px;
+    }
+    .form-row label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 5px;
+    }
+    .form-row select,
+    .form-row input {
+        width: 100%;
+        max-width: 520px;
+        padding: 6px 8px;
+        border: 1px solid #ccc;
+        border-radius: 4px;
+        font-size: 13px;
+        box-sizing: border-box;
+    }
+    .btn {
+        background-color: #417690;
+        color: #fff;
+        padding: 8px 14px;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+        margin-right: 10px;
+        font-size: 13px;
+    }
+    .btn:hover {
+        background-color: #205067;
+    }
+    .user-info {
+        background-color: #f8f8f8;
+        padding: 12px 15px;
+        border-radius: 4px;
+        margin-bottom: 20px;
+        border: 1px solid #e0e0e0;
+    }
+    .package-info {
+        background-color: #eef6ff;
+        padding: 10px 12px;
+        border-radius: 4px;
+        margin-bottom: 10px;
+        border: 1px solid #cfe0ff;
+    }
+    .booster-history {
+        background-color: #f8f8f8;
+        padding: 12px 15px;
+        border-radius: 4px;
+        margin-top: 20px;
+        border: 1px solid #e0e0e0;
+    }
+    .booster-history table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+    }
+    .booster-history th,
+    .booster-history td {
+        padding: 6px 8px;
+        border-bottom: 1px solid #ddd;
+        text-align: left;
+    }
+    .booster-history th {
+        background: #f0f0f0;
+        font-weight: 600;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="admin-module">
+
+{% if messages %}
+    {% for message in messages %}
+        <div class="alert alert-{{ message.tags }}">{{ message }}</div>
+    {% endfor %}
+{% endif %}
+
+{% if not user_id %}
+    <div class="form-row">
+        <label for="user_search">Search for User:</label>
+        <input type="text" id="user_search" placeholder="Enter user ID or search..." onchange="searchUser()">
+        <button type="button" onclick="searchUser()" class="btn">Search User</button>
+    </div>
+{% endif %}
+
+{% if user %}
+    <div class="user-info">
+        <h3>User Information</h3>
+        <p><strong>Name:</strong> {{ user.full_name|default:user.email }}</p>
+        <p><strong>Email:</strong> {{ user.email }}</p>
+        <p><strong>Products Count:</strong> {{ user_products|length }}</p>
+        <p><strong>Wallet Balance:</strong> ₦{{ user.wallet.available_balance|floatformat:2|default:"0.00" }}</p>
+    </div>
+
+    {% if user_products %}
+        <form method="post" action="{% url 'admin:transactions_userwallet_process_booster' %}">
+            {% csrf_token %}
+            <input type="hidden" name="user_id" value="{{ user.id }}">
+            
+            <div class="form-row">
+                <label for="product_id">Select Product to Boost:</label>
+                <select name="product_id" id="product_id" required>
+                    <option value="">Choose a product...</option>
+                    {% for product in user_products %}
+                        <option value="{{ product.id }}">{{ product.title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="form-row">
+                <label for="package_id">Select Booster Package:</label>
+                <select name="package_id" id="package_id" required onchange="showPackageInfo()">
+                    <option value="">Choose a package...</option>
+                    {% for package in packages %}
+                        <option value="{{ package.id }}" 
+                                data-price="{{ package.price }}" 
+                                data-description="{{ package.description }}">
+                            {{ package.name }} - ₦{{ package.price|floatformat:2 }}/day
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div id="package-details" style="display: none;" class="package-info">
+                <h4>Package Details</h4>
+                <p id="package-description"></p>
+                <p><strong>Price:</strong> ₦<span id="package-price"></span>/day</p>
+            </div>
+
+            <div class="form-row">
+                <label for="payment_method">Payment Method:</label>
+                <select name="payment_method" id="payment_method" required>
+                    <option value="wallet">Wallet Payment</option>
+                    <option value="paystack">Paystack Payment (Use API)</option>
+                </select>
+            </div>
+
+            <div class="form-row">
+                <button type="submit" class="btn">Purchase Daily Booster</button>
+                <a href="{% url 'admin:transactions_userwallet_changelist' %}" class="btn" style="background-color: #6c757d;">Back to Wallets</a>
+            </div>
+        </form>
+    {% else %}
+        <div class="alert alert-warning">
+            <p>This user has no products to boost. Users need to create products before purchasing boosters.</p>
+        </div>
+    {% endif %}
+
+    {% if user_boosters %}
+        <div class="booster-history">
+            <h3>Recent Boosters</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Product</th>
+                        <th>Package</th>
+                        <th>Status</th>
+                        <th>Amount</th>
+                        <th>Start Date</th>
+                        <th>End Date</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for booster in user_boosters %}
+                        <tr>
+                            <td>{{ booster.product.title }}</td>
+                            <td>{{ booster.package.name }}</td>
+                            <td>{{ booster.status }}</td>
+                            <td>₦{{ booster.amount_paid|floatformat:2 }}</td>
+                            <td>{{ booster.start_date|date:"M d, Y H:i" }}</td>
+                            <td>{{ booster.end_date|date:"M d, Y H:i" }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+{% else %}
+    <p>Please select a user to purchase daily booster for.</p>
+{% endif %}
+
+<script>
+function searchUser() {
+    const userInput = document.getElementById('user_search').value;
+    if (userInput) {
+        window.location.href = `?user_id=${userInput}`;
+    }
+}
+
+function showPackageInfo() {
+    const select = document.getElementById('package_id');
+    const option = select.options[select.selectedIndex];
+    
+    if (option.value) {
+        document.getElementById('package-details').style.display = 'block';
+        document.getElementById('package-description').textContent = option.dataset.description;
+        document.getElementById('package-price').textContent = parseFloat(option.dataset.price).toLocaleString();
+    } else {
+        document.getElementById('package-details').style.display = 'none';
+    }
+}
+</script>
+
+</div>
+{% endblock %}

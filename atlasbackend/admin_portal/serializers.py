@@ -7,6 +7,8 @@ from django.db import transaction
 from accounts.models import PreRegistration
 from django.utils import timezone
 from accounts.utils import generate_unique_atlas_id
+from transactions.models import SubscriptionPackage, DailyBoosterPackage
+from products.models import Product
 import random
 import string
 
@@ -576,3 +578,68 @@ class AdminRegistrationSerializer(serializers.Serializer):
         user.assigned_roles = roles
         
         return user
+
+
+class AdminSubscriptionPurchaseSerializer(serializers.Serializer):
+    """Serializer for admin to purchase subscription for users"""
+    user_id = serializers.IntegerField()
+    package_id = serializers.IntegerField()
+    payment_method = serializers.ChoiceField(choices=['wallet', 'paystack'], default='wallet')
+    callback_url = serializers.URLField(required=False)
+
+    def validate_user_id(self, value):
+        try:
+            user = User.objects.get(id=value)
+            return value
+        except User.DoesNotExist:
+            raise serializers.ValidationError("Invalid user ID")
+
+    def validate_package_id(self, value):
+        try:
+            package = SubscriptionPackage.objects.get(id=value, is_active=True)
+            return value
+        except SubscriptionPackage.DoesNotExist:
+            raise serializers.ValidationError("Invalid or inactive subscription package")
+
+
+class AdminDailyBoosterPurchaseSerializer(serializers.Serializer):
+    """Serializer for admin to purchase daily booster for users"""
+    user_id = serializers.IntegerField()
+    product_id = serializers.IntegerField()
+    package_id = serializers.IntegerField()
+    payment_method = serializers.ChoiceField(choices=['wallet', 'paystack'], default='wallet')
+    callback_url = serializers.URLField(required=False)
+
+    def validate_user_id(self, value):
+        try:
+            user = User.objects.get(id=value)
+            return value
+        except User.DoesNotExist:
+            raise serializers.ValidationError("Invalid user ID")
+
+    def validate_product_id(self, value):
+        try:
+            product = Product.objects.get(id=value)
+            return value
+        except Product.DoesNotExist:
+            raise serializers.ValidationError("Invalid product ID")
+
+    def validate_package_id(self, value):
+        try:
+            package = DailyBoosterPackage.objects.get(id=value, is_active=True)
+            return value
+        except DailyBoosterPackage.DoesNotExist:
+            raise serializers.ValidationError("Invalid or inactive daily booster package")
+
+    def validate(self, data):
+        """Validate that the product belongs to the user"""
+        try:
+            user = User.objects.get(id=data['user_id'])
+            product = Product.objects.get(id=data['product_id'])
+            
+            if product.created_by != user:
+                raise serializers.ValidationError("Product does not belong to the specified user")
+        except (User.DoesNotExist, Product.DoesNotExist):
+            pass  # Individual field validation will catch these
+        
+        return data
