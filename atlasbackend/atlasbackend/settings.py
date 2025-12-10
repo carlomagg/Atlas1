@@ -276,13 +276,14 @@ STATICFILES_DIRS = [
 ]
 
 # File Upload Settings
-DATA_UPLOAD_MAX_MEMORY_SIZE = 10485760  # 10MB
-FILE_UPLOAD_MAX_MEMORY_SIZE = 10485760  # 10MB
+# Increased limits to support larger product-with-media uploads
+DATA_UPLOAD_MAX_MEMORY_SIZE = 104857600  # 100MB total request size
+FILE_UPLOAD_MAX_MEMORY_SIZE = 104857600  # 100MB per uploaded file
 CLOUDINARY_STORAGE = {
     'CLOUD_NAME': env('CLOUDINARY_CLOUD_NAME', default=''),
     'API_KEY': env('CLOUDINARY_API_KEY', default=''),
     'API_SECRET': env('CLOUDINARY_API_SECRET', default=''),
-    'MAX_FILE_SIZE': 10485760,  # 10MB for Cloudinary uploads
+    'MAX_FILE_SIZE': 104857600,  # 100MB for Cloudinary uploads
 }
 
 # Media files
