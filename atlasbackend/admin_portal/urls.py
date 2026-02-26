@@ -39,7 +39,9 @@ from .views import (
     quick_guides_public_list,
     # Admin subscription and booster management
     AdminSubscriptionManagementView,
-    AdminDailyBoosterManagementView
+    AdminDailyBoosterManagementView,
+    BulkCategoryUploadView,
+    BulkCategoryTemplateView
 )
 
 # DRF router for viewsets
@@ -104,4 +106,8 @@ urlpatterns = [
     # Admin subscription and booster management endpoints
     path('subscriptions/manage/', AdminSubscriptionManagementView.as_view(), name='admin-subscription-management'),
     path('boosters/manage/', AdminDailyBoosterManagementView.as_view(), name='admin-booster-management'),
+    
+    # Bulk category upload endpoints
+    path('categories/bulk-upload/', BulkCategoryUploadView.as_view(), name='bulk-category-upload'),
+    path('categories/bulk-upload/template/', BulkCategoryTemplateView.as_view(), name='bulk-category-template'),
 ] 

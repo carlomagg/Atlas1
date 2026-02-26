@@ -34,7 +34,7 @@ from .permissions import IsAdmin, HasAdminPermission, HasSpecificPermission
 from accounts.models import PreRegistration, AgentApplication, BusinessVerification
 from accounts.views import generate_otp, send_otp_email
 from accounts.serializers import UserSerializer, AdminUserSerializer, DetailedAgentSerializer, BusinessVerificationDetailSerializer, BusinessVerificationListSerializer
-from products.models import ProductRequest, Product
+from products.models import ProductRequest, Product, Category, CategoryGroup
 from transactions.models import (
     SubscriptionPackage, Subscription, DailyBoosterPackage, DailyBooster,
     UserWallet, WalletTransaction, PaystackTransaction
@@ -46,6 +46,12 @@ from transactions.serializers import (
 from transactions.paystack_utils import PaystackAPI
 from decimal import Decimal
 import uuid
+import csv
+import io
+from django.http import HttpResponse
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from django.utils.text import slugify
 
 User = get_user_model()
 
@@ -1828,3 +1834,377 @@ class AdminDailyBoosterManagementView(APIView):
             'message': 'Invalid data',
             'errors': serializer.errors
         }, status=status.HTTP_400_BAD_REQUEST)
+
+
+class BulkCategoryUploadView(APIView):
+    """
+    API endpoint for bulk uploading product categories via CSV or Excel file.
+    
+    Accepts a file with columns:
+    - category_group: (optional) Name of the CategoryGroup
+    - parent_category: Name of the root/top-level category
+    - subcategory: (optional) Name of the subcategory under the parent
+    - child_category: (optional) Name of the child under the subcategory  
+    - description: (optional) Description for the deepest-level category
+    
+    One parent can have many subcategories, and each subcategory can have many children.
+    Duplicates are skipped (matched by name).
+    """
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    def post(self, request):
+        file = request.FILES.get('file')
+        if not file:
+            return Response({
+                'status': 'error',
+                'message': 'No file provided. Please upload a CSV or Excel file.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Determine file type
+        filename = file.name.lower()
+        if filename.endswith('.csv'):
+            rows = self._parse_csv(file)
+        elif filename.endswith(('.xlsx', '.xls')):
+            rows = self._parse_excel(file)
+        else:
+            return Response({
+                'status': 'error',
+                'message': 'Unsupported file format. Please upload a .csv, .xlsx, or .xls file.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        if isinstance(rows, Response):
+            return rows  # Error response from parsing
+        
+        if not rows:
+            return Response({
+                'status': 'error',
+                'message': 'The uploaded file is empty or has no data rows.'
+            }, status=status.HTTP_400_BAD_REQUEST)
+        
+        # Process rows
+        created_count = 0
+        skipped_count = 0
+        errors = []
+        
+        for row_num, row in enumerate(rows, start=2):  # start=2 because row 1 is header
+            try:
+                result = self._process_row(row, request.user)
+                created_count += result['created']
+                skipped_count += result['skipped']
+            except Exception as e:
+                errors.append({
+                    'row': row_num,
+                    'error': str(e),
+                    'data': row
+                })
+        
+        return Response({
+            'status': 'success',
+            'message': f'Bulk upload completed. {created_count} categories created, {skipped_count} skipped.',
+            'data': {
+                'created': created_count,
+                'skipped': skipped_count,
+                'errors': errors,
+                'total_rows_processed': len(rows)
+            }
+        }, status=status.HTTP_201_CREATED if created_count > 0 else status.HTTP_200_OK)
+    
+    def _parse_csv(self, file):
+        """Parse CSV file and return list of row dicts."""
+        try:
+            decoded = file.read().decode('utf-8-sig')  # utf-8-sig handles BOM
+            reader = csv.DictReader(io.StringIO(decoded))
+            rows = []
+            for row in reader:
+                # Normalize keys to lowercase and strip whitespace
+                normalized = {k.strip().lower().replace(' ', '_'): (v.strip() if v else '') for k, v in row.items()}
+                rows.append(normalized)
+            return rows
+        except Exception as e:
+            return Response({
+                'status': 'error',
+                'message': f'Failed to parse CSV file: {str(e)}'
+            }, status=status.HTTP_400_BAD_REQUEST)
+    
+    def _parse_excel(self, file):
+        """Parse Excel file and return list of row dicts."""
+        try:
+            wb = load_workbook(filename=io.BytesIO(file.read()), read_only=True)
+            ws = wb.active
+            
+            rows_iter = ws.iter_rows(values_only=True)
+            # Get headers from first row
+            header_row = next(rows_iter, None)
+            if not header_row:
+                return Response({
+                    'status': 'error',
+                    'message': 'Excel file has no header row.'
+                }, status=status.HTTP_400_BAD_REQUEST)
+            
+            headers = [str(h).strip().lower().replace(' ', '_') if h else '' for h in header_row]
+            
+            rows = []
+            for row_values in rows_iter:
+                # Skip completely empty rows
+                if all(v is None or str(v).strip() == '' for v in row_values):
+                    continue
+                row_dict = {}
+                for i, header in enumerate(headers):
+                    if header and i < len(row_values):
+                        val = row_values[i]
+                        row_dict[header] = str(val).strip() if val is not None else ''
+                rows.append(row_dict)
+            
+            wb.close()
+            return rows
+        except Exception as e:
+            return Response({
+                'status': 'error',
+                'message': f'Failed to parse Excel file: {str(e)}'
+            }, status=status.HTTP_400_BAD_REQUEST)
+    
+    def _process_row(self, row, user):
+        """Process a single row and create categories as needed."""
+        created = 0
+        skipped = 0
+        
+        group_name = row.get('category_group', '').strip()
+        parent_name = row.get('parent_category', '').strip()
+        subcategory_name = row.get('subcategory', '').strip()
+        child_name = row.get('child_category', '').strip()
+        description = row.get('description', '').strip()
+        
+        # At minimum, we need a parent_category
+        if not parent_name:
+            raise ValueError('parent_category is required for each row.')
+        
+        # Handle CategoryGroup (optional)
+        group = None
+        if group_name:
+            group, group_created = CategoryGroup.objects.get_or_create(
+                name=group_name,
+                defaults={
+                    'slug': slugify(group_name),
+                    'created_by': user
+                }
+            )
+            # Ensure slug uniqueness for group
+            if group_created and not group.slug:
+                group.slug = slugify(group_name)
+                group.save()
+        
+        # Create/get parent category (root level - no parent)
+        parent_desc = description if not subcategory_name and not child_name else ''
+        parent_cat, parent_created = Category.objects.get_or_create(
+            name=parent_name,
+            defaults={
+                'slug': self._unique_slug(parent_name),
+                'parent': None,
+                'group': group,
+                'description': parent_desc,
+                'created_by': user
+            }
+        )
+        if parent_created:
+            created += 1
+        else:
+            skipped += 1
+            # Update group if provided and parent didn't have one
+            if group and not parent_cat.group:
+                parent_cat.group = group
+                parent_cat.save()
+        
+        # Create/get subcategory if provided
+        if subcategory_name:
+            sub_desc = description if not child_name else ''
+            sub_cat, sub_created = Category.objects.get_or_create(
+                name=subcategory_name,
+                defaults={
+                    'slug': self._unique_slug(subcategory_name),
+                    'parent': parent_cat,
+                    'group': group,
+                    'description': sub_desc,
+                    'created_by': user
+                }
+            )
+            if sub_created:
+                created += 1
+            else:
+                skipped += 1
+            
+            # Create/get child if provided
+            if child_name:
+                child_cat, child_created = Category.objects.get_or_create(
+                    name=child_name,
+                    defaults={
+                        'slug': self._unique_slug(child_name),
+                        'parent': sub_cat,
+                        'group': group,
+                        'description': description,
+                        'created_by': user
+                    }
+                )
+                if child_created:
+                    created += 1
+                else:
+                    skipped += 1
+        
+        return {'created': created, 'skipped': skipped}
+    
+    def _unique_slug(self, name):
+        """Generate a unique slug for a category name."""
+        base_slug = slugify(name)
+        slug = base_slug
+        counter = 1
+        while Category.objects.filter(slug=slug).exists():
+            slug = f"{base_slug}-{counter}"
+            counter += 1
+        return slug
+
+
+class BulkCategoryTemplateView(APIView):
+    """
+    API endpoint to download a bulk category upload template.
+    
+    Query params:
+    - format: 'csv' or 'xlsx' (default: 'xlsx')
+    
+    Returns a downloadable file with headers and example rows.
+    """
+    permission_classes = [IsAuthenticated, IsAdminUser]
+    
+    HEADERS = ['category_group', 'parent_category', 'subcategory', 'child_category', 'description']
+    EXAMPLE_ROWS = [
+        ['Industries', 'Electronics', 'Mobile Phones', 'Smartphones', 'All types of smartphones'],
+        ['Industries', 'Electronics', 'Mobile Phones', 'Feature Phones', 'Basic feature phones'],
+        ['Industries', 'Electronics', 'Laptops', '', 'All laptops and notebooks'],
+        ['Industries', 'Electronics', 'Laptops', 'Gaming Laptops', 'High performance gaming laptops'],
+        ['Home Use', 'Kitchen', 'Appliances', 'Blenders', 'Kitchen blenders and mixers'],
+        ['Home Use', 'Kitchen', 'Appliances', 'Microwaves', 'Microwave ovens'],
+        ['Home Use', 'Kitchen', 'Cookware', '', 'Pots, pans, and cooking utensils'],
+        ['', 'Fashion', 'Men Clothing', 'Shirts', 'Men dress and casual shirts'],
+        ['', 'Fashion', 'Men Clothing', 'Trousers', 'Men trousers and pants'],
+        ['', 'Fashion', 'Women Clothing', 'Dresses', 'Women dresses of all styles'],
+    ]
+    
+    def get(self, request):
+        file_format = request.query_params.get('format', 'xlsx').lower()
+        
+        if file_format == 'csv':
+            return self._generate_csv()
+        elif file_format in ('xlsx', 'xls', 'excel'):
+            return self._generate_xlsx()
+        else:
+            return Response({
+                'status': 'error',
+                'message': 'Invalid format. Use ?format=csv or ?format=xlsx'
+            }, status=status.HTTP_400_BAD_REQUEST)
+    
+    def _generate_csv(self):
+        """Generate and return a CSV template file."""
+        response = HttpResponse(content_type='text/csv')
+        response['Content-Disposition'] = 'attachment; filename="categories_upload_template.csv"'
+        
+        writer = csv.writer(response)
+        writer.writerow(self.HEADERS)
+        for row in self.EXAMPLE_ROWS:
+            writer.writerow(row)
+        
+        return response
+    
+    def _generate_xlsx(self):
+        """Generate and return an Excel template file with styling."""
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'Categories Template'
+        
+        # Header styling
+        header_font = Font(name='Calibri', bold=True, color='FFFFFF', size=12)
+        header_fill = PatternFill(start_color='2E86AB', end_color='2E86AB', fill_type='solid')
+        header_alignment = Alignment(horizontal='center', vertical='center')
+        thin_border = Border(
+            left=Side(style='thin'),
+            right=Side(style='thin'),
+            top=Side(style='thin'),
+            bottom=Side(style='thin')
+        )
+        
+        # Write headers
+        for col_idx, header in enumerate(self.HEADERS, start=1):
+            cell = ws.cell(row=1, column=col_idx, value=header)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = header_alignment
+            cell.border = thin_border
+        
+        # Example data styling
+        example_font = Font(name='Calibri', italic=True, color='888888', size=11)
+        example_fill = PatternFill(start_color='F5F5F5', end_color='F5F5F5', fill_type='solid')
+        
+        # Write example rows
+        for row_idx, row_data in enumerate(self.EXAMPLE_ROWS, start=2):
+            for col_idx, value in enumerate(row_data, start=1):
+                cell = ws.cell(row=row_idx, column=col_idx, value=value)
+                cell.font = example_font
+                cell.fill = example_fill
+                cell.border = thin_border
+        
+        # Set column widths
+        column_widths = [20, 25, 25, 25, 40]
+        for col_idx, width in enumerate(column_widths, start=1):
+            ws.column_dimensions[chr(64 + col_idx)].width = width
+        
+        # Add instructions sheet
+        instructions_ws = wb.create_sheet('Instructions')
+        instructions = [
+            ['BULK CATEGORY UPLOAD INSTRUCTIONS'],
+            [''],
+            ['Column Descriptions:'],
+            ['category_group', 'Optional. Name of the category group (e.g., "Industries", "Home Use"). Groups help organize your mega menu.'],
+            ['parent_category', 'Required. The top-level/root category name (e.g., "Electronics", "Fashion").'],
+            ['subcategory', 'Optional. The subcategory under the parent (e.g., "Mobile Phones", "Laptops").'],
+            ['child_category', 'Optional. The child category under the subcategory (e.g., "Smartphones", "Gaming Laptops").'],
+            ['description', 'Optional. Description for the deepest category in the row.'],
+            [''],
+            ['Rules:'],
+            ['1. Each row defines a path in the category hierarchy: Group > Parent > Subcategory > Child'],
+            ['2. One parent can have MANY subcategories with MANY children each - just use multiple rows.'],
+            ['3. parent_category is required in every row.'],
+            ['4. Duplicate categories (matched by name) are automatically skipped.'],
+            ['5. Delete the example rows before uploading your own data.'],
+            ['6. Supported file formats: .csv, .xlsx, .xls'],
+            [''],
+            ['Example Hierarchy:'],
+            ['Electronics (Parent)'],
+            ['  ├── Mobile Phones (Subcategory)'],
+            ['  │   ├── Smartphones (Child)'],
+            ['  │   └── Feature Phones (Child)'],
+            ['  └── Laptops (Subcategory)'],
+            ['      └── Gaming Laptops (Child)'],
+        ]
+        
+        title_font = Font(name='Calibri', bold=True, size=14, color='2E86AB')
+        section_font = Font(name='Calibri', bold=True, size=12)
+        normal_font = Font(name='Calibri', size=11)
+        
+        for row_idx, row_data in enumerate(instructions, start=1):
+            for col_idx, value in enumerate(row_data, start=1):
+                cell = instructions_ws.cell(row=row_idx, column=col_idx, value=value)
+                if row_idx == 1:
+                    cell.font = title_font
+                elif value and value.endswith(':'):
+                    cell.font = section_font
+                else:
+                    cell.font = normal_font
+        
+        instructions_ws.column_dimensions['A'].width = 25
+        instructions_ws.column_dimensions['B'].width = 80
+        
+        # Save to response
+        response = HttpResponse(
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = 'attachment; filename="categories_upload_template.xlsx"'
+        wb.save(response)
+        
+        return response

@@ -1,0 +1,337 @@
+{% extends "admin/base_site.html" %}
+{% load i18n static %}
+
+{% block title %}Bulk Category Upload{% endblock %}
+
+{% block extrastyle %}
+{{ block.super }}
+<style>
+    .bulk-upload-container {
+        max-width: 900px;
+        margin: 20px auto;
+        padding: 0 20px;
+    }
+    .upload-card {
+        background: #fff;
+        border-radius: 12px;
+        box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+        padding: 30px;
+        margin-bottom: 25px;
+    }
+    .upload-card h2 {
+        margin-top: 0;
+        color: #333;
+        font-size: 22px;
+        font-weight: 600;
+        border-bottom: 2px solid #667eea;
+        padding-bottom: 12px;
+    }
+    .upload-card h3 {
+        color: #555;
+        font-size: 16px;
+        margin: 20px 0 10px;
+    }
+    .template-buttons {
+        display: flex;
+        gap: 15px;
+        margin: 20px 0;
+        flex-wrap: wrap;
+    }
+    .btn-template {
+        display: inline-flex;
+        align-items: center;
+        padding: 12px 24px;
+        border-radius: 8px;
+        font-weight: 500;
+        text-decoration: none;
+        color: white;
+        transition: all 0.3s;
+        border: none;
+        cursor: pointer;
+        font-size: 14px;
+    }
+    .btn-template:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+    }
+    .btn-excel {
+        background: linear-gradient(135deg, #43e97b 0%, #38f9d7 100%);
+    }
+    .btn-csv {
+        background: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%);
+    }
+    .btn-upload {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        padding: 14px 36px;
+        font-size: 16px;
+    }
+    .btn-template i {
+        margin-right: 8px;
+    }
+    .upload-form {
+        margin-top: 25px;
+    }
+    .file-input-wrapper {
+        position: relative;
+        margin: 15px 0;
+        padding: 40px;
+        border: 2px dashed #ccc;
+        border-radius: 12px;
+        text-align: center;
+        background: #fafbfc;
+        transition: all 0.3s;
+    }
+    .file-input-wrapper:hover {
+        border-color: #667eea;
+        background: #f0f2ff;
+    }
+    .file-input-wrapper.dragover {
+        border-color: #667eea;
+        background: #e8ebff;
+    }
+    .file-input-wrapper input[type="file"] {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        cursor: pointer;
+    }
+    .file-input-wrapper .file-label {
+        font-size: 16px;
+        color: #666;
+    }
+    .file-input-wrapper .file-label i {
+        font-size: 48px;
+        color: #667eea;
+        display: block;
+        margin-bottom: 15px;
+    }
+    .file-name-display {
+        margin-top: 10px;
+        font-weight: 600;
+        color: #333;
+        display: none;
+    }
+    .instructions-list {
+        background: #f8f9fa;
+        padding: 20px 20px 20px 40px;
+        border-radius: 8px;
+        border-left: 4px solid #667eea;
+    }
+    .instructions-list li {
+        margin: 8px 0;
+        color: #555;
+        line-height: 1.6;
+    }
+    .hierarchy-example {
+        background: #1a1a2e;
+        color: #e0e0e0;
+        padding: 20px;
+        border-radius: 8px;
+        font-family: 'Courier New', monospace;
+        font-size: 14px;
+        line-height: 1.8;
+        margin: 15px 0;
+    }
+    .hierarchy-example .parent { color: #43e97b; font-weight: bold; }
+    .hierarchy-example .sub { color: #4facfe; }
+    .hierarchy-example .child { color: #fa709a; }
+    .result-card {
+        padding: 20px;
+        border-radius: 8px;
+        margin: 20px 0;
+    }
+    .result-success {
+        background: #d4edda;
+        border: 1px solid #c3e6cb;
+        color: #155724;
+    }
+    .result-error {
+        background: #f8d7da;
+        border: 1px solid #f5c6cb;
+        color: #721c24;
+    }
+    .result-info {
+        background: #d1ecf1;
+        border: 1px solid #bee5eb;
+        color: #0c5460;
+    }
+    .error-table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 10px;
+    }
+    .error-table th, .error-table td {
+        padding: 8px 12px;
+        border: 1px solid #ddd;
+        text-align: left;
+        font-size: 13px;
+    }
+    .error-table th {
+        background: #f0f0f0;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="bulk-upload-container">
+    <!-- Step 1: Download Template -->
+    <div class="upload-card">
+        <h2><i class="fas fa-download" style="color: #667eea; margin-right: 10px;"></i>Step 1: Download Template</h2>
+        <p style="color: #666; line-height: 1.6;">
+            Download the template file, fill in your categories following the mega menu hierarchy
+            (Parent → Subcategory → Child), then upload it in Step 2.
+        </p>
+        <div class="template-buttons">
+            <a href="{% url 'admin:bulk_category_template' %}?format=xlsx" class="btn-template btn-excel">
+                <i class="fas fa-file-excel"></i> Download Excel Template (.xlsx)
+            </a>
+            <a href="{% url 'admin:bulk_category_template' %}?format=csv" class="btn-template btn-csv">
+                <i class="fas fa-file-csv"></i> Download CSV Template (.csv)
+            </a>
+        </div>
+        
+        <h3>📋 Template Columns</h3>
+        <table class="error-table" style="margin-bottom: 15px;">
+            <thead>
+                <tr>
+                    <th>Column</th>
+                    <th>Required</th>
+                    <th>Description</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>category_group</strong></td>
+                    <td>No</td>
+                    <td>Logical group (e.g., "Industries", "Home Use")</td>
+                </tr>
+                <tr>
+                    <td><strong>parent_category</strong></td>
+                    <td><strong>Yes</strong></td>
+                    <td>Top-level root category name</td>
+                </tr>
+                <tr>
+                    <td><strong>subcategory</strong></td>
+                    <td>No</td>
+                    <td>Subcategory under the parent</td>
+                </tr>
+                <tr>
+                    <td><strong>child_category</strong></td>
+                    <td>No</td>
+                    <td>Child category under the subcategory</td>
+                </tr>
+                <tr>
+                    <td><strong>description</strong></td>
+                    <td>No</td>
+                    <td>Description for the deepest category in the row</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <h3>🌳 Hierarchy Example</h3>
+        <div class="hierarchy-example">
+            <span class="parent">Electronics</span> (Parent)<br>
+            &nbsp;&nbsp;├── <span class="sub">Mobile Phones</span> (Subcategory)<br>
+            &nbsp;&nbsp;│&nbsp;&nbsp;&nbsp;├── <span class="child">Smartphones</span> (Child)<br>
+            &nbsp;&nbsp;│&nbsp;&nbsp;&nbsp;└── <span class="child">Feature Phones</span> (Child)<br>
+            &nbsp;&nbsp;└── <span class="sub">Laptops</span> (Subcategory)<br>
+            &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;└── <span class="child">Gaming Laptops</span> (Child)
+        </div>
+    </div>
+
+    <!-- Step 2: Upload File -->
+    <div class="upload-card">
+        <h2><i class="fas fa-upload" style="color: #764ba2; margin-right: 10px;"></i>Step 2: Upload Categories</h2>
+        
+        {% if result %}
+            {% if result.status == 'success' %}
+                <div class="result-card result-success">
+                    <h3 style="margin-top: 0; color: #155724;">✅ {{ result.message }}</h3>
+                    <p><strong>Created:</strong> {{ result.data.created }} categories</p>
+                    <p><strong>Skipped (duplicates):</strong> {{ result.data.skipped }}</p>
+                    <p><strong>Total rows processed:</strong> {{ result.data.total_rows_processed }}</p>
+                    {% if result.data.errors %}
+                        <h4>⚠️ Errors:</h4>
+                        <table class="error-table">
+                            <thead>
+                                <tr><th>Row</th><th>Error</th></tr>
+                            </thead>
+                            <tbody>
+                                {% for error in result.data.errors %}
+                                <tr>
+                                    <td>{{ error.row }}</td>
+                                    <td>{{ error.error }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    {% endif %}
+                </div>
+            {% elif result.status == 'error' %}
+                <div class="result-card result-error">
+                    <h3 style="margin-top: 0;">❌ {{ result.message }}</h3>
+                </div>
+            {% endif %}
+        {% endif %}
+
+        <form method="post" enctype="multipart/form-data" class="upload-form">
+            {% csrf_token %}
+            <div class="file-input-wrapper" id="dropZone">
+                <input type="file" name="file" accept=".csv,.xlsx,.xls" id="fileInput" required>
+                <div class="file-label">
+                    <i class="fas fa-cloud-upload-alt"></i>
+                    Drag & drop your CSV or Excel file here<br>
+                    <small style="color: #999;">or click to browse (accepts .csv, .xlsx, .xls)</small>
+                </div>
+                <div class="file-name-display" id="fileName"></div>
+            </div>
+            
+            <button type="submit" class="btn-template btn-upload">
+                <i class="fas fa-upload"></i> Upload Categories
+            </button>
+        </form>
+
+        <h3 style="margin-top: 30px;">📝 Instructions</h3>
+        <ol class="instructions-list">
+            <li>Download the template above (Excel or CSV)</li>
+            <li><strong>Delete the example rows</strong> — they are just for reference</li>
+            <li>Fill in your categories — one parent can have <strong>many subcategories</strong>, each with <strong>many children</strong></li>
+            <li>Each row defines a path: Group → Parent → Subcategory → Child</li>
+            <li>Duplicate categories (by name) are automatically skipped</li>
+            <li>Upload the file using the form above</li>
+        </ol>
+    </div>
+</div>
+
+<script>
+    // File input display
+    document.getElementById('fileInput').addEventListener('change', function(e) {
+        var fileName = e.target.files[0] ? e.target.files[0].name : '';
+        var display = document.getElementById('fileName');
+        if (fileName) {
+            display.textContent = '📄 Selected: ' + fileName;
+            display.style.display = 'block';
+        } else {
+            display.style.display = 'none';
+        }
+    });
+
+    // Drag and drop
+    var dropZone = document.getElementById('dropZone');
+    ['dragenter', 'dragover'].forEach(function(eventName) {
+        dropZone.addEventListener(eventName, function(e) {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        });
+    });
+    ['dragleave', 'drop'].forEach(function(eventName) {
+        dropZone.addEventListener(eventName, function(e) {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+        });
+    });
+</script>
+{% endblock %}

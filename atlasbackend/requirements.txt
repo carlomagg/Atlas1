@@ -43,3 +43,4 @@ whitenoise==6.9.0
 pypaystack2==2.0.0
 channels==4.0.0
 channels-redis==4.2.0
+openpyxl==3.1.5
